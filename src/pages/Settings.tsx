@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronRight, X, Bell, Lock, Palette, HardDrive, LogOut, User, Shield, ShieldCheck, CheckCircle, AlertCircle, ChevronLeft, Zap } from 'lucide-react';
+import { SecuritySection } from '../components/sweetId/SecuritySection';
+import { ChevronRight, X, Bell, Lock, Palette, HardDrive, LogOut, User, Shield, ShieldCheck, CheckCircle, AlertCircle, ChevronLeft, Zap, MonitorSmartphone } from 'lucide-react';
+import { DevicesTab } from '../components/sweetId/DevicesTab';
+import { LogoutSheet } from '../components/sweetId/LogoutSheet';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { VaultGate } from '../components/VaultGate';
@@ -26,7 +29,7 @@ function LiveFpsValue() {
 }
 
 
-type SettingsTab ='main' | 'account' | 'privacy' | 'notifications' | 'theme' | 'storage' | 'locked' | 'lock' | 'performance';
+type SettingsTab ='main' | 'account' | 'devices' | 'privacy' | 'notifications' | 'theme' | 'storage' | 'locked' | 'lock' | 'performance';
 
 interface SettingsProps {
   onClose: () => void;
@@ -63,6 +66,7 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
   const profile = rawProfile as SecureProfile; // ✨ This instantly cleans up all profile red marks!
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('main');
+  const [showLogoutSheet, setShowLogoutSheet] = useState(false);
 
 
   // Your local states are already correct!
@@ -288,6 +292,7 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
 
   const settingsSections = [
     { id: 'account', label: 'Account Settings', icon: User },
+    { id: 'devices', label: 'Devices', icon: MonitorSmartphone },
     { id: 'lock', label: 'Lock App Settings', icon: ShieldCheck },
     { id: 'privacy', label: 'Privacy Settings', icon: Shield },
     { id: 'notifications', label: 'Notification Settings', icon: Bell },
@@ -481,10 +486,8 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
                 );
               })}
               <button
-                onClick={async () => {
-                  await signOut();
-                  onClose();
-                }}
+                // Sweet ID: choose to keep or remove this device.
+                onClick={() => setShowLogoutSheet(true)}
                 className={`w-full p-4 flex items-center justify-between transition-colors text-th-danger rounded-xl ${ui.card} hover:bg-th-danger/10`}
               >
                 <div className="flex items-center gap-3">
@@ -505,6 +508,7 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
                 <ChevronLeft className="w-4 h-4" />
                 Back
               </button>
+              {user?.id && <SecuritySection userId={user.id} />}
 
               <div>
                 <label className={ui.label}>Display Name</label>
@@ -688,6 +692,23 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
           )}
 
           {activeTab === 'theme' && <ThemeTab onBack={() => setActiveTab('main')} />}
+
+{activeTab === 'devices' && (
+            <div className="p-6">
+              <DevicesTab />
+            </div>
+          )}
+
+          {showLogoutSheet && user?.id && (
+            <LogoutSheet
+              userId={user.id}
+              onCancel={() => setShowLogoutSheet(false)}
+              signOut={async () => {
+                await signOut();
+                onClose();
+              }}
+            />
+          )}
 
 {activeTab === 'storage' && (
   <StorageTab theme={theme} userId={user?.id} onBack={() => setActiveTab('main')} />

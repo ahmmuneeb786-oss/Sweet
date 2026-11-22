@@ -2,6 +2,7 @@
 // classes like bg-th-card/60 can add opacity.
 import { TOKEN_KEYS, cssVar, type Tokens } from './tokens';
 import { hexToChannels, isDarkColor } from './color';
+import { setNativeBarColors } from '../lib/native/systemBars';
 
 export function tokensToVars(tokens: Tokens): Record<string, string> {
   const vars: Record<string, string> = {};
@@ -20,4 +21,6 @@ export function applyPageChrome(tokens: Tokens) {
   const root = document.documentElement;
   root.style.colorScheme = isDarkColor(tokens.bg) ? 'dark' : 'light';
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', tokens.chatHeader);
+  // Inside the Android/iOS app the meta tag is ignored; paint the bars natively.
+  setNativeBarColors(tokens.chatHeader, tokens.bg);
 }

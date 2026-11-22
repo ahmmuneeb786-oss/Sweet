@@ -7,7 +7,6 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ForcePresetTheme, ThemeProvider, ThemeAccountSync, useTheme } from './theme/ThemeProvider';
 import type { LegacyTheme } from './theme/tokens';
 import { Auth } from './pages/Auth';
-import { UsernameSetup } from './pages/UsernameSetup';
 import { Dashboard } from './pages/Dashboard';
 import { initializeDictionary } from './predictionService';
 import { Heart, Paperclip, X, Search } from 'lucide-react';
@@ -54,6 +53,8 @@ async function preloadFaceModelsForLockedChats(uid: string) {
   }
 }
 import { VisitTrackingProvider, useVisitTracking } from './contexts/VisitTrackingContext';
+import { ActivationReminder } from './components/sweetId/ActivationReminder';
+import { wipeAllKeys } from './lib/e2e/keyring';
 
 // Define the interface for our GIF objects
 export interface GifItem {
@@ -160,6 +161,14 @@ function AppContent() {
   usePresence(user?.id);
   useOfflineSync();
   useMessageSync(user?.id);
+
+  // Encrypted chats: no unlocked chat key stays in memory while Sweet is in
+  // the background (PHASE3_PLAN §7). They reopen silently on return.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') wipeAllKeys(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, []);
 
   // Storage tidy-up (Candy Jar): index saved photos, apply the Sugar Diet
   // limits and record today's forecast snapshot. Waits until the app has
@@ -490,20 +499,10 @@ if (loading || profileSyncLoading) {
     );
   }
 
-  // A signed-in account with no username — block here until they pick one.
-  // Email signups always have a username by the time a profile row exists,
-  // so this is only a safety net (e.g. accounts left over from the removed
-  // Telegram login).
-  if (profile && !profile.username) {
-    return (
-      <div className="min-h-screen bg-th-bg transition-colors duration-300">
-        <UsernameSetup theme={theme} />
-      </div>
-    );
-  }
-
   return (
     <div>
+      {/* Sweet ID accounts: "activate your account" on every open until done. */}
+      {!isAppLocked && <ActivationReminder userId={user.id} username={profile?.username} />}
       {/* Lock screen always wins over the chats-loading splash — showing
           "Loading your chats..." on top of (or racing against) a lock
           screen was the original flash bug. Overlay, not a blocking early

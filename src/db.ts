@@ -16,6 +16,10 @@ export interface LocalChat {
   last_message_id?: string;
   // Count of unread (received, not-yet-read) messages — the chat-list badge.
   unread_count?: number;
+  // My "read up to here" marker (encryption 3d): the newest message I've read
+  // in this chat. Unread counts come from it, on the phone.
+  read_up_to_at?: string;
+  read_up_to_id?: string;
 
   other_user_id?: string;
   other_user_name?: string;
@@ -42,9 +46,10 @@ export interface LocalProfile {
   face_lock_enabled?: boolean; // cached alongside it so the lock itself works offline, not just the scan speed
 }
 
-// A message as cached locally — mirrors MessageType in ChatWindow/Message,
-// with two extra delivery_status values ('pending' and 'failed') to represent
-// messages that couldn't reach the server yet.
+// A message as cached locally — mirrors MessageType in ChatWindow/Message.
+// delivery_status is local only (the server column was dropped in 3d):
+// 'sending' / 'pending' (saved offline, waiting to send) / 'failed', or 'sent'.
+// "Read" is never stored here: it comes from the other person's locked marker.
 export interface LocalMessage {
   id: string;
   chat_id: string;
@@ -56,7 +61,7 @@ export interface LocalMessage {
   is_edited: boolean;
   is_deleted: boolean;
   created_at: string;
-  delivery_status?: 'sending' | 'sent' | 'delivered' | 'read' | 'pending' | 'failed';
+  delivery_status?: 'sending' | 'sent' | 'pending' | 'failed';
   profiles: {
     display_name: string;
     avatar_url: string | null;
@@ -189,7 +194,13 @@ class OfflineChatDatabase extends Dexie {
   // list. This keeps the existing flag unless the caller sets it explicitly.
   async upsertChat(chat: LocalChat) {
     const existing = await this.chats.get(chat.id);
-    return await this.chats.put({ ...chat, is_locked: chat.is_locked ?? existing?.is_locked ?? false });
+    return await this.chats.put({
+      ...chat,
+      is_locked: chat.is_locked ?? existing?.is_locked ?? false,
+      // Same for my read marker (3d): losing it brought back unread badges.
+      read_up_to_at: chat.read_up_to_at ?? existing?.read_up_to_at,
+      read_up_to_id: chat.read_up_to_id ?? existing?.read_up_to_id,
+    });
   }
 
   // Pass { pendingSync: true } when saving an edit made offline (or one that

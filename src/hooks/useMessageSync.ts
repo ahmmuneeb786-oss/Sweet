@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
 import { emitMessageStored } from './messageBus';
 import { prefetchChatImages } from '../lib/mediaCache';
+import { decryptMessage, decryptMessages } from '../lib/e2e/messages';
 
 /**
  * App-wide message sync. Mount ONCE at the app root (alongside useOfflineSync).
@@ -63,7 +64,8 @@ export async function catchUpMessages(userId: string): Promise<void> {
     if (error || !data) return;
 
     if (data.length > 0) {
-      await localDB.messages.bulkPut(data as any);
+      // Unlocked on the device; the local cache keeps readable copies (Q5).
+      await localDB.messages.bulkPut((await decryptMessages(userId, data as any)) as any);
       // Save the photos too, so these chats open with them already on the device.
       prefetchChatImages(data as any);
       // Advance the watermark to the newest change we saw.
@@ -98,12 +100,13 @@ export function useMessageSync(userId: string | undefined) {
             // Fetch the full row WITH the sender profile join — the realtime
             // payload has the columns but not the join, and cached messages
             // need profiles to render (avatar/name) when the chat is opened.
-            const { data, error } = await supabase
+            let { data, error } = await supabase
               .from('messages')
               .select('*, profiles(display_name, avatar_url, username)')
               .eq('id', row.id)
               .single();
             if (!error && data) {
+              data = (await decryptMessage(userId, data as any)) as any;
               await localDB.messages.put(data as any);
               // Download and save its photo now, while we're online, so it's
               // already on the device when the chat is opened (even offline).
@@ -122,16 +125,19 @@ export function useMessageSync(userId: string | undefined) {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages' },
         async (payload) => {
-          const row = payload.new as any;
-          if (!row?.id) return;
+          const raw = payload.new as any;
+          if (!raw?.id) return;
           try {
+            // An edit arrives locked: unlock it first.
+            const row = (await decryptMessage(userId, raw)) as any;
             // Only the mutable fields change on an update — keep the cached
             // profiles join intact.
             await localDB.messages.update(row.id, {
+              type: row.type,
+              reply_to_id: row.reply_to_id,
               content: row.content,
               is_edited: row.is_edited,
               is_deleted: row.is_deleted,
-              delivery_status: row.delivery_status,
               media_url: row.media_url,
             });
             // Reflect the edit/delete/status change in the open ChatWindow live.

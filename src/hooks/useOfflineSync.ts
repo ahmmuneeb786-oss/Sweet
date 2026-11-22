@@ -2,6 +2,10 @@ import { useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { localDB, type PendingMessage } from '../db';
 import { saveMediaBlob } from '../lib/mediaCache';
+import { messageFields, writeWithFreshKey } from '../lib/e2e/messages';
+import { E2eError } from '../lib/e2e/keyring';
+import { flushReactionQueue } from '../lib/e2e/reactions';
+import { flushReceiptQueue } from '../lib/e2e/receipts';
 
 /**
  * The offline send queue.
@@ -79,16 +83,25 @@ export async function sendPendingMessage(pending: PendingMessage): Promise<SyncR
   try {
     const mediaUrl = await uploadPendingMedia(pending);
 
-    const { error } = await supabase.from('messages').insert({
-      id: pending.id,
-      chat_id: pending.chat_id,
-      sender_id: pending.sender_id,
-      content: pending.content,
-      type: pending.message_type,
-      media_url: mediaUrl,
-      reply_to_id: pending.reply_to_id ?? null,
-      delivery_status: 'sent',
-    });
+    // Locked right before it leaves (encryption step 3b); the queued copy on
+    // this device stays readable, like the rest of the local cache (Q5).
+    const { error } = await writeWithFreshKey(
+      () => messageFields(pending.sender_id, pending.chat_id, pending.id, {
+        type: pending.message_type,
+        content: pending.content,
+        replyToId: pending.reply_to_id ?? null,
+        fileName: pending.media_file_name ?? null,
+        mediaUrl: pending.message_type === 'gif' ? mediaUrl : null, // locked (3c-c)
+      }),
+      (fields) => supabase.from('messages').insert({
+        id: pending.id,
+        chat_id: pending.chat_id,
+        sender_id: pending.sender_id,
+        media_url: mediaUrl,
+        ...fields,
+      }),
+      pending.chat_id,
+    );
     if (error) throw error;
 
     await localDB.messages.update(pending.id, { delivery_status: 'sent', media_url: mediaUrl });
@@ -114,7 +127,10 @@ export async function sendPendingMessage(pending: PendingMessage): Promise<SyncR
     // After a few failed attempts that aren't just "we're offline", stop
     // auto-retrying and let the user tap to retry manually instead.
     const attempts = (pending.attempts || 0) + 1;
-    const permanent = attempts >= 5 && navigator.onLine;
+    // Never going to work by retrying: the other person hasn't activated, or
+    // an unactivated account's message is too long / over its daily limit.
+    const refused = (err instanceof E2eError && err.code === 'member_not_ready') || /SWEET_LIMIT/.test(message);
+    const permanent = refused || (attempts >= 5 && navigator.onLine);
     if (permanent) {
       await localDB.messages.update(pending.id, { delivery_status: 'failed' });
     }
@@ -219,6 +235,12 @@ async function flushAll() {
     }
     if (navigator.onLine) {
       await flushProfile();
+      await flushDeleteQueue(); // deletes made offline (3c-b)
+      // Reactions made offline (3c-a).
+      const me = (await supabase.auth.getSession()).data.session?.user?.id;
+      if (me) await flushReactionQueue(me);
+      // Read markers made offline (3d).
+      if (me) await flushReceiptQueue(me);
     }
   } finally {
     flushing = false;
@@ -250,4 +272,43 @@ export async function retryPendingMessage(id: string): Promise<SyncResult> {
     return { status: 'failed', id, error: 'Nothing queued for this message anymore.', permanent: true };
   }
   return sendPendingMessage(pending);
+}
+// ---- "Delete for everyone" made offline (3c-b) --------------------------------
+// Before, a delete made without internet only changed this screen and was never
+// sent. Now it's queued here and sent when the connection returns.
+
+const DELETE_QUEUE = 'sweet.delq';
+
+function readDeleteQueue(): string[] {
+  try {
+    const q = JSON.parse(localStorage.getItem(DELETE_QUEUE) ?? '[]');
+    return Array.isArray(q) ? q.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function queueDeleteForEveryone(messageId: string) {
+  const q = readDeleteQueue();
+  if (!q.includes(messageId)) q.push(messageId);
+  try {
+    localStorage.setItem(DELETE_QUEUE, JSON.stringify(q.slice(-1000)));
+  } catch {
+    /* storage blocked */
+  }
+}
+
+export async function flushDeleteQueue(): Promise<void> {
+  const q = readDeleteQueue();
+  if (!q.length || !navigator.onLine) return;
+  const { error } = await supabase.from('messages').update({ is_deleted: true }).in('id', q);
+  if (error) {
+    console.warn('Queued deletes not sent yet:', error.message);
+    return;
+  }
+  try {
+    localStorage.setItem(DELETE_QUEUE, JSON.stringify(readDeleteQueue().filter((id) => !q.includes(id))));
+  } catch {
+    /* fine */
+  }
 }

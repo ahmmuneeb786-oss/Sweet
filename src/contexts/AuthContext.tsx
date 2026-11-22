@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { resetChatsReady, markChatsReady } from '../hooks/useChatsReady';
+import { resetChatsReady } from '../hooks/useChatsReady';
 import { localDB } from '../db';
-import { ensureSelfChat } from '../lib/selfChat';
 import { PermissionManager } from '../services/PermissionManager';
+import { wipeAllKeys } from '../lib/e2e/keyring';
 
 interface Profile {
   id: string;
@@ -22,14 +22,6 @@ interface AuthContextType {
   profile: Profile | null;
   session: Session | null;
   loading: boolean;
-  signUp: (email: string, password: string) => Promise<{
-    data: any;
-    error: Error | null 
-}>;
-  verifySignupOtp: (email: string, token: string) => Promise<{ data: any; error: Error | null }>;
-  resendSignupOtp: (email: string) => Promise<{ error: Error | null }>;
-  completeProfileSetup: (username: string, displayName: string) => Promise<{ error: Error | null }>;
-  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   updateProfile: (updates: Partial<Profile>) => Promise<{ error: Error | null }>;
 }
@@ -41,12 +33,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  // Guards against a stale profile fetch clobbering a newer one. During
-  // signup two loadProfile() calls race: the SIGNED_IN one (fires before the
-  // profile row exists → returns null) and the one completeProfileSetup runs
-  // after inserting the row (returns real data). Only the latest-issued call
-  // is allowed to write state, so the real profile always wins regardless of
-  // which network response lands last.
+  // Guards against a stale profile fetch clobbering a newer one (e.g. the
+  // reconnect reload racing a SIGNED_IN reload). Only the latest-issued call
+  // is allowed to write state, whichever network response lands last.
+  // Sign-up and login are Sweet ID only (src/lib/sweetId); the sweet-id server
+  // creates the profile rows before a session exists.
   const profileLoadSeq = useRef(0);
 
   useEffect(() => {
@@ -131,6 +122,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (seq === profileLoadSeq.current) setProfile(data);
     } catch (error) {
       console.error('Error loading profile:', error);
+      // Offline (or the server can't be reached): use the copy saved on this
+      // device, so the app still opens without internet. Without this the
+      // start screen waited forever for a profile (OPEN_PROBLEMS #9).
+      try {
+        const cached = await localDB.getUserProfile(userId);
+        if (cached && seq === profileLoadSeq.current) {
+          setProfile((prev) => prev ?? {
+            id: cached.id,
+            username: cached.username || null,
+            display_name: cached.display_name,
+            bio: cached.bio ?? '',
+            avatar_url: cached.avatar_url,
+            last_seen: cached.cached_at,
+            is_online: false,
+            created_at: cached.created_at ?? cached.cached_at,
+          });
+        }
+      } catch {
+        /* nothing cached: the normal error path */
+      }
     } finally {
       if (seq === profileLoadSeq.current) setLoading(false);
     }
@@ -154,146 +165,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  // Phase 1: create the auth account only. With email confirmation enabled,
-  // this does NOT return a session — no writes to `profiles`/etc. can happen
-  // yet, since there's no authenticated JWT for RLS to check against.
-  async function signUp(email: string, password: string) {
-    try {
-      const { data: authData, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-      });
-
-      if (authError) throw authError;
-      if (!authData.user) throw new Error('Failed to create user');
-
-      return { data: authData, error: null };
-    } catch (error) {
-      return { data: null, error: error as Error };
-    }
-  }
-
-  // Phase 2: verify the 6-digit code the user received by email. On
-  // success this establishes a real session — onAuthStateChange picks it
-  // up automatically (fires SIGNED_IN), no manual state wiring needed here.
-  async function verifySignupOtp(email: string, token: string) {
-    try {
-      const { data, error } = await supabase.auth.verifyOtp({ email, token, type: 'signup' });
-      if (error) throw error;
-      return { data, error: null };
-    } catch (error) {
-      return { data: null, error: error as Error };
-    }
-  }
-
-  async function resendSignupOtp(email: string) {
-    try {
-      const { error } = await supabase.auth.resend({ type: 'signup', email });
-      if (error) throw error;
-      return { error: null };
-    } catch (error) {
-      return { error: error as Error };
-    }
-  }
-
-  // Phase 3: only runs once verifySignupOtp succeeded, so a real session
-  // exists and these inserts are properly authenticated for RLS.
-  async function completeProfileSetup(username: string, displayName: string) {
-    try {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
-      if (!authUser) throw new Error('No authenticated session found. Please try signing in.');
-
-      const lowerUsername = username.toLowerCase().trim();
-
-      if (!/^[A-Za-z0-9_-]+$/.test(lowerUsername)) {
-        throw new Error('Username can only contain A-Z, a-z, 0-9, - and _');
-      }
-
-      // Re-check availability here too — the live check in the signup form
-      // only guards against collisions at the moment of typing; this closes
-      // the (rare) gap where someone else grabs the same name in the few
-      // minutes it takes to receive and enter the OTP code.
-      const { data: existingUser } = await supabase
-        .from('profiles')
-        .select('username')
-        .eq('username', lowerUsername)
-        .maybeSingle();
-
-      if (existingUser) {
-        throw new Error('That username was just taken — please choose another and try again.');
-      }
-
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .insert({
-          id: authUser.id,
-          username: lowerUsername,
-          display_name: displayName.trim(),
-          bio: '',
-          is_online: true,
-        });
-
-      if (profileError) throw profileError;
-
-      const { error: vaultError } = await supabase
-        .from('vault_settings')
-        .insert({
-          user_id: authUser.id
-        });
-
-if (vaultError) throw vaultError;
-
-      const { error: privacyError } = await supabase
-        .from('privacy_settings')
-        .insert({
-          user_id: authUser.id
-        });
-
-      if (privacyError) throw privacyError;
-
-      // Non-fatal: the account itself is complete at this point, and the
-      // self chat is re-ensured (idempotently) whenever the chat list loads
-      // or Saved Messages is opened, so a hiccup here self-heals.
-      try {
-        await ensureSelfChat(authUser.id);
-      } catch (selfChatError) {
-        console.warn('Saved Messages setup failed (will retry later):', selfChatError);
-      }
-
-      // A brand-new account has nothing worth waiting on ChatList's network
-      // round trip for — at most the self-chat above, which will simply
-      // appear once it lands. Signal readiness immediately instead of
-      // leaving the user staring at "Loading your chats..." for however long
-      // that fetch takes (or the 8s fallback), waiting on a signal that a
-      // fresh, cache-less account has no fast local path to.
-      markChatsReady();
-
-      // Now that the profile row actually exists, fetch it into state. The
-      // earlier SIGNED_IN load ran before this insert and came back null,
-      // which is the "ghost account" (no name/avatar) a fresh user would
-      // otherwise see until a full reload. Doing it here, still behind the
-      // splash, means the app only reveals once real profile data is loaded.
-      await loadProfile(authUser.id);
-
-      return { error: null };
-    } catch (error) {
-      return { error: error as Error };
-    }
-  }
-
-  async function signIn(email: string, password: string) {
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (error) throw error;
-      return { error: null };
-    } catch (error) {
-      return { error: error as Error };
-    }
-  }
 
   async function signOut() {
     if (user) {
@@ -303,7 +174,11 @@ if (vaultError) throw vaultError;
       await PermissionManager.forgetDeviceOnServer();
     }
     resetChatsReady();
-    await supabase.auth.signOut();
+    wipeAllKeys(); // encrypted-chat keys held in memory
+    // 'local' = sign out THIS device only. The default ('global') ended every
+    // session of the account, so logging out on a computer logged the phone
+    // out too.
+    await supabase.auth.signOut({ scope: 'local' });
 
     // Wipe the local cache AFTER sign-out succeeds — chats/messages/profiles
     // in localDB aren't scoped per-account, so leaving them would let the
@@ -344,11 +219,6 @@ if (vaultError) throw vaultError;
     profile,
     session,
     loading,
-    signUp,
-    verifySignupOtp,
-    resendSignupOtp,
-    completeProfileSetup,
-    signIn,
     signOut,
     updateProfile
   };

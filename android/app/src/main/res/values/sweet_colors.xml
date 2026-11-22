@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sweet's own background (theme bg of the Sweet preset). -->
+    <color name="sweet_bg">#FFF0F5</color>
+</resources>

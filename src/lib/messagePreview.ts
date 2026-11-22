@@ -21,6 +21,16 @@ export function formatMessagePreview(msg: PreviewMessage | null | undefined): st
   const content = (msg.content ?? '').trim();
 
   switch (msg.type) {
+    case 'sweet_device_request':
+      // content is only a request id: never show it as text
+      return '🔐 Sign-in request';
+    case 'sweet_recovery_alert':
+      return '⚠️ Account recovery started';
+    case 'sweet_approval_request':
+      return '🔐 Password change request';
+    case 'e2e':
+      // an encrypted message this device couldn't open
+      return '🔒 Message';
     case 'gif':
       return '🎞️ GIF';
     case 'image':

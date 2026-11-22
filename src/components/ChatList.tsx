@@ -1,8 +1,30 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { isOfficialChatId } from '../lib/sweetId/official';
+import { BadgeCheck } from 'lucide-react';
 import { Search, MoreVertical, MessageSquarePlus, Users, User as UserIcon, Settings, Lock, LogOut, Heart, Bookmark } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
+import { decryptMessage, decryptMessages } from '../lib/e2e/messages';
+import { loadMyReceipts, saveLocalMarker, subscribeMyReceipts } from '../lib/e2e/receipts';
+import { countUnread, furthest, type ReadMarker } from '../lib/e2e/receiptCodec';
+
+// One-time step after the 3d update (see loadChats).
+const seededKey = (me: string) => `sweet.e2e.rcptSeeded.${me}`;
+function receiptsSeeded(me: string): boolean {
+  try {
+    return localStorage.getItem(seededKey(me)) === '1';
+  } catch {
+    return true;
+  }
+}
+function markReceiptsSeeded(me: string) {
+  try {
+    localStorage.setItem(seededKey(me), '1');
+  } catch {
+    /* fine */
+  }
+}
 import { usePresence } from '../hooks/usePresence';
 import { markChatsReady } from '../hooks/useChatsReady';
 import { useNotify } from '../contexts/NotificationContext';
@@ -125,6 +147,12 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
     };
   }, [user]);
 
+  // Ids of chats already in the list, readable from the live handler below
+  // (a message for a chat we don't know yet = a brand-new chat: reload).
+  const knownChatIdsRef = useRef<Set<string>>(new Set());
+  knownChatIdsRef.current = new Set(chats.map((c) => c.id));
+  const reloadSoonRef = useRef<number | undefined>(undefined);
+
   useEffect(() => {
     if (user) {
       // 1. Initial load from internal cache or active link
@@ -136,11 +164,19 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
         .on(
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'messages' },
-          (payload) => {
-            const newMessage = payload.new;
+          async (payload) => {
+            const newMessage = (await decryptMessage(user.id, payload.new as any)) as any;
             // A message the user "deleted for me" shouldn't resurface as the
             // preview (can happen if it arrives while hidden) — skip it.
             if (loadHiddenMessageIds().has(newMessage.id)) return;
+
+            // First message of a chat that isn't in the list yet (a new chat,
+            // or the official Sweet chat): fetch the list again, once, shortly.
+            if (!knownChatIdsRef.current.has(newMessage.chat_id)) {
+              window.clearTimeout(reloadSoonRef.current);
+              reloadSoonRef.current = window.setTimeout(() => loadChats(), 400);
+              return;
+            }
 
             // Count it as unread if it's from the other person AND this chat
             // isn't the one currently open.
@@ -187,13 +223,13 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
         .on(
           'postgres_changes',
           { event: 'UPDATE', schema: 'public', table: 'messages' },
-          (payload) => {
-            const updated = payload.new;
+          async (payload) => {
+            const updated = (await decryptMessage(user.id, payload.new as any)) as any;
             // Reflect edits and "delete for everyone" (is_deleted flips) on the
             // preview live — but only when the changed row IS the chat's current
             // last message. Bail early (same array reference, no re-render) for
             // the common case of updates to non-last messages, e.g. the flood
-            // of delivery_status='read' updates.
+            // of edits to older messages.
             setChats((currentChats) => {
               if (!currentChats.some((c) => c.lastMessage?.id === updated.id)) return currentChats;
               return currentChats.map((chat) => {
@@ -230,9 +266,27 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
       // recompute previews — falling back to the previous visible message.
       const unsubscribeRefresh = onChatListRefresh(() => loadChats());
 
+      // I read a chat on another of my devices (3d): recount its unread badge
+      // from the messages on this phone (nothing else to download).
+      const unsubscribeReceipts = subscribeMyReceipts(user.id, async (chatId, marker) => {
+        try {
+          const local = await localDB.messages.where('chat_id').equals(chatId).toArray();
+          const unread = countUnread(local, user.id, marker, loadHiddenMessageIds());
+          await localDB.chats.update(chatId, { unread_count: unread });
+          setChats((current) =>
+            current.some((c) => c.id === chatId && (c.unreadCount ?? 0) !== unread)
+              ? current.map((c) => (c.id === chatId ? { ...c, unreadCount: unread } : c))
+              : current
+          );
+        } catch {
+          /* next list load fixes it */
+        }
+      });
+
       return () => {
         supabase.removeChannel(channel);
         unsubscribeRefresh();
+        unsubscribeReceipts();
       };
     }
   }, [user]);
@@ -411,7 +465,7 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
       const [{ data: messages }, { data: otherParticipants }] = await Promise.all([
         supabase
           .from('messages')
-          .select('id, chat_id, content, created_at, type, is_deleted, sender_id, delivery_status')
+          .select('id, chat_id, content, created_at, type, is_deleted, sender_id, enc, key_epoch, key_device, key_n, sig')
           .in('chat_id', chatIds)
           .order('created_at', { ascending: false }),
         directChatIds.length > 0
@@ -429,6 +483,53 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
         if (profile) otherUserByChat.set(row.chat_id, profile);
       });
 
+      // Unlock only each chat's newest visible message (the preview), not the
+      // whole history: opening the list stays fast on low-end phones.
+      const lastByChat = new Map<string, any>();
+      for (const m of messages ?? []) {
+        if (!hidden.has(m.id) && !lastByChat.has(m.chat_id)) lastByChat.set(m.chat_id, m);
+      }
+      const openedLast = new Map<string, any>();
+      for (const m of await decryptMessages(user.id, [...lastByChat.values()] as any)) openedLast.set(m.chat_id, m);
+
+      // Unread counts (3d): received messages after MY "read up to here"
+      // marker. The marker lives on this phone; my locked server copy only
+      // matters when I read on another device (phone + PC), so it's unlocked
+      // only for chats that still look unread here.
+      const myMarkers = new Map<string, ReadMarker | null>();
+      const cachedById = new Map(cachedChats.map((c) => [c.id, c]));
+      const firstRun = !receiptsSeeded(user.id);
+      for (const id of chatIds) {
+        const c = cachedById.get(id);
+        let marker: ReadMarker | null = c?.read_up_to_at && c.read_up_to_id ? { at: c.read_up_to_at, id: c.read_up_to_id } : null;
+        // One time, right after the 3d update: chats that showed no unread
+        // badge before count as read up to their newest message.
+        const last = lastByChat.get(id);
+        if (firstRun && !marker && c && (c.unread_count ?? 0) === 0 && last) {
+          marker = { at: last.created_at, id: last.id };
+          await saveLocalMarker(id, marker);
+        }
+        myMarkers.set(id, marker);
+      }
+      if (firstRun) markReceiptsSeeded(user.id);
+      const unreadFor = (chatId: string) =>
+        countUnread((messages ?? []).filter((m) => m.chat_id === chatId), user.id, myMarkers.get(chatId), hidden);
+      const stillUnread = chatIds.filter((id) => unreadFor(id) > 0);
+      if (stillUnread.length) {
+        try {
+          const fromServer = await loadMyReceipts(user.id, stillUnread);
+          for (const [id, m] of fromServer) {
+            const best = furthest(myMarkers.get(id), m);
+            if (best && best !== myMarkers.get(id)) {
+              myMarkers.set(id, best);
+              await saveLocalMarker(id, best);
+            }
+          }
+        } catch (e) {
+          console.warn('Read markers not synced:', e);
+        }
+      }
+
       const freshLocalChats = participants
         .map(p => {
           const chatData = Array.isArray(p.chats) ? p.chats[0] : p.chats;
@@ -436,12 +537,12 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
 
           // Latest message that ISN'T hidden via "delete for me" — so a
           // locally-hidden last message falls back to the previous one.
-          const lastMsg = messages?.find(m => m.chat_id === p.chat_id && !hidden.has(m.id));
+          const lastMsg = openedLast.get(p.chat_id);
           const otherUserObj = otherUserByChat.get(p.chat_id);
-          // Unread = received messages in this chat not yet marked read.
-          const unreadCount = messages
-            ? messages.filter(m => m.chat_id === p.chat_id && m.sender_id !== user.id && m.delivery_status !== 'read' && !hidden.has(m.id)).length
-            : 0;
+          // Unread = received messages after my read marker. The open chat is
+          // being read right now: 0.
+          const unreadCount = p.chat_id === selectedChatIdRef.current ? 0 : unreadFor(p.chat_id);
+          const myMarker = myMarkers.get(p.chat_id);
 
           return {
             id: chatData.id,
@@ -455,6 +556,9 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
             last_message_is_deleted: lastMsg?.is_deleted,
             last_message_id: lastMsg?.id,
             unread_count: unreadCount,
+            // bulkPut replaces the row: carry my read marker over.
+            read_up_to_at: myMarker?.at,
+            read_up_to_id: myMarker?.id,
             other_user_id: otherUserObj?.id,
             other_user_name: otherUserObj?.display_name,
             other_user_avatar: otherUserObj?.avatar_url,
@@ -477,6 +581,20 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
       if (staleIds.length > 0) {
         await localDB.chats.bulkDelete(staleIds);
       }
+      // A chat may have been read while this list was loading: never write
+      // an older read marker over a newer one.
+      const nowCached = await localDB.chats.bulkGet(freshLocalChats.map((c) => c.id));
+      freshLocalChats.forEach((c, i) => {
+        const n = nowCached[i];
+        const newer = furthest(
+          c.read_up_to_at && c.read_up_to_id ? { at: c.read_up_to_at, id: c.read_up_to_id } : null,
+          n?.read_up_to_at && n.read_up_to_id ? { at: n.read_up_to_at, id: n.read_up_to_id } : null,
+        );
+        if (newer) {
+          c.read_up_to_at = newer.at;
+          c.read_up_to_id = newer.id;
+        }
+      });
       await localDB.chats.bulkPut(freshLocalChats);
 
       setChats(freshLocalChats.map(toChat).sort(byRecency));
@@ -715,6 +833,8 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
                       <div className="w-12 h-12 rounded-full bg-gradient-to-br flex items-center justify-center from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine">
                         <Bookmark className="w-6 h-6" />
                       </div>
+                    ) : isOfficialChatId(chat.id) ? (
+                      <div className="w-12 h-12 rounded-full bg-gradient-to-br flex items-center justify-center text-2xl from-th-bubble-mine to-th-bubble-mine-to">🍬</div>
                     ) : chat.type === 'direct' && chat.otherUser ? (
                       <>
                         {chat.otherUser.avatar_url ? (
@@ -749,6 +869,7 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
                         unread > 0 ? 'font-extrabold text-th-ink' : 'font-semibold text-th-ink'
                       }`}>
                         {getTitle(chat)}
+                        {isOfficialChatId(chat.id) && <BadgeCheck className="inline w-4 h-4 ml-1 -mt-0.5 text-th-primary" aria-label="Official" />}
                       </h3>
                       {chat.lastMessage?.created_at && (
                         <span className={`text-xs shrink-0 ${unread > 0 ? 'text-th-link font-bold' : 'text-th-ink-soft'}`}>

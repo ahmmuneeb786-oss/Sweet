@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { OFFICIAL_ID } from '../lib/sweetId/official';
 import { X, Search, UserPlus, Check, X as XIcon, MessageCircle, Inbox, Users, Heart, SearchX } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -222,6 +223,7 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
         .select('id, username, display_name, avatar_url, is_online, last_seen')
         .ilike('username', `%${searchQuery}%`)
         .neq('id', user.id)
+        .neq('id', OFFICIAL_ID) // the official Sweet account can't be added
         .limit(10);
 
       setSearchResults(data || []);
@@ -249,7 +251,9 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
       loadFriendRequests();
     } catch (error: any) {
       console.error('Error sending friend request:', error);
-      showError(error.message || "Failed to send request");
+      showError(String(error?.message ?? '').includes('SWEET_LIMIT_FRIEND_REQUEST')
+        ? 'Accounts that aren’t activated can send one friend request. Activate your account to add more friends.'
+        : error.message || "Failed to send request");
     }
   }
 
@@ -275,7 +279,9 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
 
       showSuccess("Friendship confirmed!");
     } catch (error: any) {
-      showError("Error: " + error.message);
+      showError(String(error?.message ?? '').includes('SWEET_LIMIT_FRIENDS')
+        ? 'Accounts that aren’t activated can have one friend. Activate your account to add more.'
+        : "Error: " + error.message);
     }
   }
 

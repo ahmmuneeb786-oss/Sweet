@@ -1,8 +1,17 @@
 import { useState, useRef, useEffect, memo } from 'react';
+import { ApprovalRequestCard } from './sweetId/ApprovalRequestCard';
+import { isOfficialUser } from '../lib/sweetId/official';
+import { DeviceRequestCard } from './sweetId/DeviceRequestCard';
+import { RecoveryAlertCard } from './sweetId/RecoveryAlertCard';
 import { MoreVertical, Reply, Forward, Copy, Star, Trash2, CreditCard as Edit3, Heart, Play, Ban, UserX, Users2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
+import { amIActivated } from '../lib/e2e/messages';
+import { setMyReaction } from '../lib/e2e/reactions';
+import { E2eError } from '../lib/e2e/keyring';
+import { queueDeleteForEveryone } from '../hooks/useOfflineSync';
+import { useNotify } from '../contexts/NotificationContext';
 import { usePerformance } from '../contexts/PerformanceContext';
 import { formatMessagePreview } from '../lib/messagePreview';
 import { ChatImage } from './ChatImage';
@@ -22,6 +31,7 @@ export interface MessageReactionState {
 interface MessageData {
   id: string;
   sender_id: string;
+  chat_id?: string; // always set for real messages (needed to lock reactions)
   content: string | null;
   type: string;
   media_url: string | null;
@@ -92,6 +102,7 @@ function MessageComponent({
   initialUserMap = EMPTY_USER_MAP,
 }: MessageProps) {
   const { user } = useAuth();
+  const { showInfo, showError } = useNotify();
   const { isLowPerfMode } = usePerformance();
   const [showMenu, setShowMenu] = useState(false);
   const [menuDirection, setMenuDirection] = useState<'up' | 'down'>('down');
@@ -187,6 +198,13 @@ function MessageComponent({
   async function handleReaction(emoji: string) {
     if (!user) return;
 
+    // Owner's rule: unactivated accounts can't react (the server refuses too).
+    if ((await amIActivated(user.id)) === false) {
+      setShowReactions(false);
+      showInfo('Activate your account to react to messages.');
+      return;
+    }
+
     lastActionTime.current = Date.now();
 
     const previousReactions = [...dbReactions];
@@ -231,39 +249,22 @@ function MessageComponent({
     setShowReactions(false);
 
     try {
-      if (!navigator.onLine) {
-        console.warn("Device is offline. Emoji reaction registered locally in state view context.");
-        return;
-      }
-
-      const { data: existing } = await supabase
-        .from('message_reactions')
-        .select('id, reaction')
-        .eq('message_id', message.id)
-        .eq('user_id', user.id);
-
-      if (existing && existing.length > 0) {
-        await Promise.all(existing.map(r =>
-          supabase.from('message_reactions').delete().eq('id', r.id)
-        ));
-        if (existing[0].reaction !== emoji) {
-          await supabase.from('message_reactions').insert({
-            message_id: message.id,
-            user_id: user.id,
-            reaction: emoji,
-          });
-        }
-      } else {
-        await supabase.from('message_reactions').insert({
-          message_id: message.id,
-          user_id: user.id,
-          reaction: emoji,
-        });
-      }
+      // Encrypted (3c-a): the emoji AND which message it's on are locked.
+      // Offline, it's queued on this device and sent when the connection returns.
+      if (!message.chat_id) throw new Error("no chat id");
+      await setMyReaction(user.id, message.chat_id, message.id, hadThisReaction ? null : emoji);
     } catch (error) {
-      console.error('Error syncing cloud reactions:', error);
+      console.error('Error saving reaction:', error);
       setDbReactions(previousReactions);
       setUserReactionMap(previousMap);
+      const msg = String((error as { message?: string })?.message ?? '');
+      if (error instanceof E2eError && error.code === 'member_not_ready') {
+        showInfo('Reactions open once this person activates their account.');
+      } else if (msg.includes('SWEET_LIMIT_REACTIONS')) {
+        showInfo('Activate your account to react to messages.');
+      } else {
+        showInfo('Couldn’t save the reaction. Try again.');
+      }
     }
   }
 
@@ -272,20 +273,33 @@ function MessageComponent({
   // ChatWindow's UPDATE realtime listener, and both sides render the "message
   // deleted" tombstone below.
   const handleDeleteForEveryone = async () => {
+    setShowMenu(false);
+    await localDB.messages.update(message.id, { is_deleted: true, content: null }).catch(() => {});
+    if (onDelete) onDelete(message.id);
+    // Offline: queued and sent when the connection returns (3c-b; before, it was lost).
+    if (!navigator.onLine) {
+      queueDeleteForEveryone(message.id);
+      return;
+    }
     try {
-      await localDB.messages.update(message.id, { is_deleted: true });
-      if (onDelete) onDelete(message.id);
-      if (navigator.onLine) {
-        const { error } = await supabase
-          .from('messages')
-          .update({ is_deleted: true })
-          .eq('id', message.id);
-        if (error) throw error;
-      }
+      const { data, error } = await supabase
+        .from('messages')
+        .update({ is_deleted: true })
+        .eq('id', message.id)
+        .select('id');
+      if (error) throw error;
+      // No row changed = the server didn't accept it (it would otherwise stay
+      // visible for the other person while this screen says "deleted").
+      if (!data || data.length === 0) throw new Error('The server did not delete it (no row changed).');
     } catch (err) {
-      console.warn("Cloud deletion delayed, continuing via offline cache state:", err);
-    } finally {
-      setShowMenu(false);
+      const msg = String((err as { message?: string })?.message ?? err);
+      if (/Failed to fetch|NetworkError|network/i.test(msg)) {
+        queueDeleteForEveryone(message.id);
+        return;
+      }
+      // Shown on screen (not just the console), so the real cause is visible.
+      console.error('Delete for everyone failed:', err);
+      showError(`Couldn’t delete it for everyone: ${msg}`);
     }
   };
 
@@ -448,6 +462,35 @@ function MessageComponent({
       </>
     );
   }
+
+  // Official Sweet chat: a sign-in request is a system card, not a chat
+  // bubble (no reactions, reply or menu). content = request id only.
+  if ((message.type === 'sweet_device_request' || message.type === 'sweet_recovery_alert' || message.type === 'sweet_approval_request') && message.content && currentUserId) {
+    return (
+      <>
+        {showDateSeparator && (
+          <div className="flex justify-center my-6 w-full">
+            <span className="text-[10px] font-black uppercase tracking-[2px] text-th-link bg-th-card/70 px-3 py-1 rounded-full">
+              {formatStickyDate(message.created_at)}
+            </span>
+          </div>
+        )}
+        {unreadDivider}
+        <div className="flex justify-center w-full mb-4 px-2">
+          <div className="w-full max-w-sm rounded-3xl bg-th-card border border-th-border shadow-sm p-4 text-th-ink">
+            {message.type === 'sweet_recovery_alert'
+              ? <RecoveryAlertCard recoveryId={message.content} />
+              : message.type === 'sweet_approval_request'
+                ? <ApprovalRequestCard approvalId={message.content} userId={currentUserId} />
+                : <DeviceRequestCard requestId={message.content} userId={currentUserId} />}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // Any other message from the official account: readable, but no reactions or menu.
+  const isSystemMessage = isOfficialUser(message.sender_id);
 
   return (
     <>
@@ -772,6 +815,7 @@ function MessageComponent({
           {message.is_edited && ' • Edited'}
         </span>
 
+        {!isSystemMessage && (
         <div className="relative opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex items-center gap-1">
           <button
             onClick={() => setShowReactions(!showReactions)}
@@ -884,6 +928,7 @@ function MessageComponent({
             )}
           </div>
         </div>
+        )}
       </div>
 
     </>

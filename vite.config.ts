@@ -43,6 +43,11 @@ export default defineConfig({
       },
     },
   },
+  // Web Workers (e.g. src/lib/crypto/argon2.worker.ts) as ES modules: they
+  // load libsodium on demand, which the default "iife" format can't split.
+  worker: {
+    format: 'es',
+  },
   optimizeDeps: {
     exclude: ['lucide-react'],
   },

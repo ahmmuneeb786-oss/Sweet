@@ -44,6 +44,12 @@ export interface PushPayload {
 }
 
 const PREVIEW_BY_TYPE: Record<string, string> = {
+  sweet_device_request: "🔐 New sign-in request: open Sweet to check it",
+  sweet_approval_request: "🔐 Approve a password change: open Sweet to check it",
+  sweet_recovery_alert: "⚠️ Someone is recovering your account with your Candy Key. Not you? Open Sweet to cancel",
+  // encrypted (Phase 3): the server can't read it. The phone shows the real
+  // text itself in Phase 6; until then, this.
+  e2e: "New candy 🍬",
   image: "📷 Photo",
   gif: "GIF",
   video: "🎥 Video",

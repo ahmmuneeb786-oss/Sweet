@@ -15,6 +15,7 @@ import { PulseCard } from './PulseCard';
 import { loadPeople, type Person } from './people';
 import { describePattern, canFeelHere } from '../../lib/heartbeat';
 import { jarIsActive, listJars, type Jar } from '../../lib/jars';
+import { isInstalledApp } from '../../lib/platform';
 
 type View =
   | { name: 'home' }
@@ -56,7 +57,9 @@ function statusCopy(status: PushStatus | null, otherDevices: number) {
     case 'off': return { title: 'Off on this device', detail: `Turn on to get whispers when Sweet is closed${elsewhere}` };
     case 'blocked': return { title: 'Blocked by your browser', detail: 'Sweet can’t switch this back on by itself — see how below' };
     case 'ios-install': return { title: 'Add Sweet to your Home Screen', detail: 'iPhone only allows notifications for installed apps' };
-    case 'unsupported': return { title: 'Not available here', detail: 'This browser can’t show notifications. Try Chrome, Edge or Firefox.' };
+    case 'unsupported': return isInstalledApp()
+      ? { title: 'Coming soon to the app', detail: 'App notifications arrive in a later update. The website version still gets them.' }
+      : { title: 'Not available here', detail: 'This browser can’t show notifications. Try Chrome, Edge or Firefox.' };
     default: return { title: 'Checking…', detail: ' ' };
   }
 }

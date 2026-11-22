@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { X, Search, Eye, Lock, Unlock, Trash2, BellOff, MoreVertical, Palette } from 'lucide-react';
+import { X, Search, Eye, Lock, Unlock, Trash2, BellOff, MoreVertical, Palette, KeyRound, ShieldCheck } from 'lucide-react';
+import { cachedRefreshStatus, refreshChatKeys, refreshStatus, shortDuration, type RefreshStatus } from '../lib/e2e/refresh';
+import { E2eError } from '../lib/e2e/keyring';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
@@ -18,11 +20,18 @@ interface ChatMenuProps {
   onViewProfile?: () => void;
   /** Opens the per-chat theme sheet ("Just me" / "Both of us"). */
   onOpenTheme?: () => void;
+  /** Encryption state of this chat, for "Refresh keys" (3e-a). Omitted = no
+   * button (official chat). 'waiting' / 'unactivated' = shown disabled with why. */
+  encryption?: 'ready' | 'waiting' | 'unactivated' | 'checking';
+  /** The other person's name, for the "waiting" explanation. */
+  otherName?: string;
+  /** Opens Candy Check (3e-b); omitted where it isn't available. */
+  onCandyCheck?: () => void;
 }
 
 // Colours come from the chat's theme (th-* CSS variables). `theme` stays in
 // the props for callers but no longer picks colours here.
-export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMenuProps) {
+export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme, encryption, otherName, onCandyCheck }: ChatMenuProps) {
   const { user } = useAuth();
   const { showSuccess, showError } = useNotify();
   const confirm = useConfirm();
@@ -43,6 +52,69 @@ export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMe
       checkLockStatus();
     }
   }, [user, showMenu, chatId]);
+
+  // ── Refresh keys (3e-a) ──────────────────────────────────────────────────
+  // null = still asking the server when it was last pressed.
+  const [refresh, setRefresh] = useState<RefreshStatus | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState(false);
+  useEffect(() => {
+    if (!showMenu || encryption !== 'ready' || !user?.id) return;
+    let alive = true;
+    // The saved status first (offline-first rule), then the server's.
+    const saved = cachedRefreshStatus(user.id, chatId);
+    setRefresh(saved);
+    setRefreshError(false);
+    if (!navigator.onLine) return;
+    refreshStatus(user.id, chatId)
+      .then((s) => { if (alive) setRefresh(s); })
+      .catch(() => { if (alive && !saved) setRefreshError(true); });
+    return () => { alive = false; };
+  }, [showMenu, encryption, chatId, user?.id]);
+
+  // Why the button can't be pressed right now (null = it can). Owner's rule:
+  // a disabled button always says why.
+  const refreshBlockedWhy: string | null =
+    encryption === 'waiting' ? `Available once ${otherName || 'this person'} activates their account.`
+    : encryption === 'unactivated' ? 'Activate your account to use encryption keys.'
+    : encryption === 'checking' ? (navigator.onLine ? 'Checking this chat’s encryption…' : 'You’re offline. Connect once to check this chat’s encryption.')
+    : !navigator.onLine ? 'You’re offline. Connect to make new keys.'
+    : refreshError ? 'Couldn’t check the keys. Try again in a moment.'
+    : !refresh ? 'Checking…'
+    : refresh.waitMs > 0 ? `You can refresh again in ${shortDuration(refresh.waitMs)}.`
+    : null;
+  const refreshInfo =
+    refresh && refresh.last ? `Keys refreshed ${shortDuration(Date.now() - refresh.last)} ago` : refresh ? 'Keys change by themselves every day' : '';
+
+  async function handleRefreshKeys() {
+    if (!user || refreshBlockedWhy || refreshing) return;
+    const ok = await confirm({
+      title: 'Make new keys for this chat?',
+      message: 'Messages from now on will use new keys. Messages already sent keep their old ones. This can be done once an hour.',
+      confirmLabel: 'Make new keys',
+    });
+    if (!ok) return;
+    setRefreshing(true);
+    try {
+      await refreshChatKeys(user.id, chatId);
+      showSuccess('New keys made. Messages from now on use them. 🔒');
+      setShowMenu(false);
+      onClose();
+    } catch (e) {
+      const code = e instanceof E2eError ? e.code : '';
+      if (code === 'cooldown') {
+        // Someone in the chat refreshed in the meantime.
+        showError('Keys were refreshed less than an hour ago. Try again later.');
+        refreshStatus(user.id, chatId).then(setRefresh).catch(() => {});
+      } else if (code === 'member_not_ready') {
+        showError(`${otherName || 'This person'} hasn’t activated their account yet.`);
+      } else {
+        showError(`Couldn’t make new keys: ${String((e as { message?: string })?.message ?? e)}`);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function checkLockStatus() {
     try {
@@ -122,12 +194,20 @@ export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMe
     if (!confirmed) return;
 
     try {
-      // 1. Tell Supabase server
-      await supabase
+      // 1. Tell Supabase server (it erases the locked text, see e2e_message_rules)
+      const { error } = await supabase
         .from('messages')
         .update({ is_deleted: true })
         .eq('chat_id', chatId)
         .eq('sender_id', user.id);
+      if (error) throw error;
+
+      // 1b. Erase my messages' text from this device's cache too (3c-b): before,
+      // the old text stayed in the local copy until the chat reloaded.
+      await localDB.messages
+        .where('chat_id').equals(chatId)
+        .filter((m) => m.sender_id === user.id)
+        .modify({ is_deleted: true, content: null });
 
       // 2. 🔴 SYNC SYSTEM: Instantly wipe preview text out of internal memory cache
       const cachedRecord = await localDB.chats.get(chatId);
@@ -142,6 +222,7 @@ export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMe
       window.location.reload();
     } catch (error) {
       console.error('Error clearing chat:', error);
+      showError(`Couldn’t clear your messages: ${String((error as { message?: string })?.message ?? error)}`);
     }
   }
 
@@ -151,6 +232,7 @@ export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMe
     // No profile to view in Saved Messages / groups, and nothing to mute in your own notes.
     ...(onViewProfile ? [{ icon: Eye, label: 'View Profile', action: () => onViewProfile() }] : []),
     ...(onOpenTheme ? [{ icon: Palette, label: 'Chat Theme', action: () => onOpenTheme() }] : []),
+    ...(onCandyCheck ? [{ icon: ShieldCheck, label: 'Candy Check', action: () => onCandyCheck() }] : []),
     // Unmute lives in the list; muting uses the duration buttons below.
     ...(!isSelf && mute.muted ? [{ icon: BellOff, label: `Unmute Chat (${muteLeftLabel(mute)})`, action: () => handleMuteChat(null) }] : []),
     { icon: isLocked ? Unlock : Lock, 
@@ -213,6 +295,30 @@ export function ChatMenu({ chatId, onClose, onViewProfile, onOpenTheme }: ChatMe
                 </button>
               );
             })}
+
+            {/* Refresh keys (3e-a): not in the official chat (no prop). */}
+            {encryption && (<>
+              <div className="border-t my-1.5 mx-2 border-th-border" />
+              <button
+                onClick={handleRefreshKeys}
+                disabled={!!refreshBlockedWhy || refreshing}
+                aria-disabled={!!refreshBlockedWhy || refreshing}
+                className={`w-full px-4 py-3 md:py-2 text-left flex items-start gap-3 rounded-2xl md:rounded-lg transition-colors text-th-ink ${
+                  refreshBlockedWhy ? 'opacity-60 cursor-not-allowed' : 'hover:bg-th-card-hover active:scale-[0.98]'
+                }`}
+              >
+                {refreshing
+                  ? <div className="w-5 h-5 md:w-4 md:h-4 mt-0.5 flex-shrink-0 border-2 border-th-primary border-t-transparent rounded-full animate-spin" />
+                  : <KeyRound className="w-5 h-5 md:w-4 md:h-4 mt-0.5 flex-shrink-0" />}
+                <span className="min-w-0">
+                  <span className="block text-[15px] md:text-sm font-medium">{refreshing ? 'Making new keys…' : 'Refresh keys'}</span>
+                  <span className="block text-[11px] text-th-ink-soft leading-snug">{refreshBlockedWhy ?? refreshInfo}</span>
+                  {refreshBlockedWhy && refreshInfo ? (
+                    <span className="block text-[11px] text-th-ink-soft leading-snug">{refreshInfo}</span>
+                  ) : null}
+                </span>
+              </button>
+            </>)}
 
             {/* Mute Section — not for your own notes, and replaced by the
                 "Unmute Chat" item above while the chat is muted. */}

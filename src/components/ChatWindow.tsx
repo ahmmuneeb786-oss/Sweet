@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, memo, lazy, Suspense } from 'react';
-import { Send, Phone, Video, FileText, X, Mic, AlertCircle, Check, ArrowLeft, Pencil, Reply, Lock, Bookmark } from 'lucide-react';
+import { isOfficialChatId } from '../lib/sweetId/official';
+import { BadgeCheck } from 'lucide-react';
+import { Send, Phone, Video, FileText, X, Mic, AlertCircle, Check, ArrowLeft, Pencil, Reply, Lock, Bookmark, Save, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { Message, type Reaction, type MessageReactionState } from './Message';
@@ -14,6 +16,9 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import { FloatingHearts } from './FloatingHearts';
 import { ChatThemeSheet } from './theme/ChatThemeSheet';
 import { ThemeChangeNote } from './theme/ThemeChangeNote';
+import { E2eInfoSheet } from './E2eInfoSheet';
+import { CandyCheckSheet, KeyChangeAcceptSheet, KeyChangeBar, KeyChangeExplainSheet } from './ChatSecurity';
+import { acceptNewKeys, cachedContactSecurity, confirmCandyMatch, contactSecurity, type ContactSecurity } from '../lib/e2e/contactSecurity';
 import { UserProfileView } from './UserProfileView';
 import { SweetKeyboard } from './SweetKeyboard';
 import { learnFromMessage } from '../predictionService';
@@ -31,6 +36,12 @@ import { saveMediaBlob } from '../lib/mediaCache';
 const LocationPicker = lazy(() => import('./LocationPicker'));
 import { useBackableState } from '../hooks/useBackableState';
 import { queuePendingMessage, retryPendingMessage, subscribeToSyncEvents } from '../hooks/useOfflineSync';
+import { cachedChatE2eState, chatE2eState, decryptMessage, decryptMessages, messageFields, writeWithFreshKey, UNACTIVATED_MAX_CHARS, type ChatE2eState } from '../lib/e2e/messages';
+import { E2eError } from '../lib/e2e/keyring';
+import { loadChatReactions, openReactionRow, queuedReactions } from '../lib/e2e/reactions';
+import { applyReaction, summarise, type ReactionMap } from '../lib/e2e/reactionCodec';
+import { cachedOthersRead, canHaveReceipts, flushReceiptNow, loadOthersReceipts, localMarker, markRead, openReceiptRow, saveOthersRead, type ReceiptRow } from '../lib/e2e/receipts';
+import { furthest, readIds, type ReadMarker } from '../lib/e2e/receiptCodec';
 import { useNotify } from '../contexts/NotificationContext';
 import { useCall } from '../hooks/useCall';
 import { loadHiddenMessageIds, hideMessageLocally } from '../lib/hiddenMessages';
@@ -61,7 +72,7 @@ interface MessageType {
   is_edited: boolean;
   is_deleted: boolean;
   created_at: string;
-  delivery_status?: 'sending' | 'sent' | 'delivered' | 'read' | 'pending' | 'failed';
+  delivery_status?: 'sending' | 'sent' | 'pending' | 'failed';
   profiles: {
     display_name: string;
     avatar_url: string | null;
@@ -125,6 +136,8 @@ interface MessageListProps {
   messageReactions: Record<string, MessageReactionState>;
   highlightedMessageId: string | null;
   unreadDividerId: string | null;
+  /** The other person's "read up to here" marker (3d): two ticks up to it. */
+  othersRead: ReadMarker | null;
   userId: string | undefined;
   chatId: string;
   /** The chat currently has a shared "Both of us" theme. */
@@ -144,7 +157,7 @@ interface MessageListProps {
 // All the handlers passed in are stable useCallbacks, so in practice this
 // only re-renders when the messages, reactions or highlight change.
 const MessageList = memo(function MessageList({
-  messages, replyParents, messageReactions, highlightedMessageId, unreadDividerId, userId, chatId, hasSharedTheme, theme,
+  messages, replyParents, messageReactions, highlightedMessageId, unreadDividerId, othersRead, userId, chatId, hasSharedTheme, theme,
   onDelete, onHide, onEdit, onReply, onJumpToReplied, onViewMedia, onRetry,
 }: MessageListProps) {
   // Reply parents are looked up once per message below — a Map keeps that
@@ -156,6 +169,9 @@ const MessageList = memo(function MessageList({
     for (let i = messages.length - 1; i >= 0; i--) if (messages[i].type === 'theme_change') return messages[i].id;
     return null;
   }, [messages]);
+  // Which of my messages the other person has read: worked out here, from
+  // their locked marker (the server doesn't know).
+  const readSet = useMemo(() => readIds(messages, othersRead), [messages, othersRead]);
 
   return (
     <>
@@ -227,9 +243,15 @@ const MessageList = memo(function MessageList({
                   </div>
                 )}
                 {isPending && (
-                  <div className="flex items-center gap-1 text-[10px] text-th-ink-soft">
-                    <span className={`w-1.5 h-1.5 rounded-full bg-th-primary`} />
-                    <span>Waiting to reconnect...</span>
+                  // Sent while offline: kept on this phone, goes out by itself
+                  // when the connection returns (owner, 3d: a save icon, not a tick).
+                  <div
+                    className="flex items-center gap-1 text-[10px] text-th-ink-soft"
+                    title="Saved on this phone. It will be sent when you’re back online."
+                    aria-label="Saved on this phone. It will be sent when you’re back online."
+                  >
+                    <Save className="w-3 h-3 opacity-70" />
+                    <span>Saved</span>
                   </div>
                 )}
                 {isFailed && (
@@ -245,13 +267,13 @@ const MessageList = memo(function MessageList({
                   <div className={`flex items-center gap-1 text-xs transition-colors ${
                     'text-th-ink-soft'
                   }`}>
-                    {message.delivery_status === 'read' ? (
-                      <div className="flex items-center">
+                    {readSet.has(message.id) ? (
+                      <div className="flex items-center" aria-label="Read">
                         <Check className={`w-3 h-3 text-th-link`} />
                         <Check className={`w-3 h-3 -ml-1.5 text-th-link`} />
                       </div>
                     ) : (
-                      message.delivery_status === 'sent' && <Check className="w-3 h-3 opacity-60" />
+                      <Check className="w-3 h-3 opacity-60" aria-label="Sent" />
                     )}
                   </div>
                 )}
@@ -269,7 +291,7 @@ const MessageList = memo(function MessageList({
 export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }: ChatWindowProps) {
   const { user } = useAuth();
   const { isOnline: isUserOnline } = usePresence(user?.id);
-  const { showError } = useNotify();
+  const { showError, showSuccess } = useNotify();
   const [messages, setMessages] = useState<MessageType[]>([]);
   // Mirror of `messages` for async loops (jump-to-message) that can't rely on
   // the render-time closure's value.
@@ -300,6 +322,16 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // scrolled there. Snapshotted on open so it stays put even after we mark
   // everything read. null = no unread, open at the bottom.
   const [unreadDividerId, setUnreadDividerId] = useState<string | null>(null);
+  // The other person's locked "read up to here" marker (3d), unlocked here.
+  const [othersRead, setOthersRead] = useState<{ chatId: string; marker: ReadMarker } | null>(null);
+  // What the ticks use: the live/loaded marker, or the one saved on this
+  // phone until that arrives (so a chat never flashes "one tick" on open).
+  const othersReadShown = useMemo(() => {
+    const id = chatInfo?.id;
+    if (!id || !user?.id) return null;
+    const saved = cachedOthersRead(user.id, id);
+    return furthest(saved, othersRead && othersRead.chatId === id ? othersRead.marker : null);
+  }, [chatInfo?.id, user?.id, othersRead]);
   // Whether we've done the one-time instant positioning for this chat (so the
   // scroll effect doesn't fight it), and the last message id we've seen at the
   // bottom (to detect genuinely-new appended messages).
@@ -329,6 +361,18 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   const [editingMessage, setEditingMessage] = useState<{ id: string } | null>(null);
   // When set, the next sent message is a reply to this one (its reply_to_id).
   const [replyingTo, setReplyingTo] = useState<MessageType | null>(null);
+  // Encryption status of this chat (owner's rules for unactivated accounts):
+  // 'waiting' = the other person hasn't activated, so nothing can be sent yet;
+  // 'me_unactivated' = my messages go unencrypted, 50 characters max, no calls.
+  const [e2eState, setE2eState] = useState<ChatE2eState | null>(null);
+  // The "end-to-end encrypted" explanation sheet (3e-a).
+  const [showE2eInfo, setShowE2eInfo] = useState(false);
+  useBackableState(showE2eInfo, () => setShowE2eInfo(false));
+  // Candy Check + key-change warning (3e-b): the other person's key state,
+  // and which sheet is open.
+  const [security, setSecurity] = useState<ContactSecurity | null>(null);
+  const [securitySheet, setSecuritySheet] = useState<null | 'candy' | 'explain' | 'accept'>(null);
+  useBackableState(securitySheet !== null, () => setSecuritySheet(null));
   const [isOtherTyping, setIsOtherTyping] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showProfileView, setShowProfileView] = useState(false);
@@ -452,9 +496,55 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // Messages only count as read once they can actually be seen — not while
   // a locked chat sits behind its PIN screen. This catches up the moment
   // it's unlocked (or the lock check clears for a normal chat).
+  // The other person's key state (3e-b): checked once the chat is known to be
+  // encrypted. Direct chats with someone else only (not Saved Messages, not
+  // the official chat).
+  const otherUserId = chatInfo?.otherUser?.id;
+  const loadSecurity = useCallback(async () => {
+    const id = chatInfo?.id;
+    if (!id || !user?.id || !otherUserId || otherUserId === user.id || isOfficialChatId(id) || isSelfChatId(id)) return;
+    try {
+      const s = await contactSecurity(user.id, otherUserId);
+      if (latestChatIdRef.current === chatId) setSecurity(s);
+    } catch {
+      /* offline: keep the last answer */
+    }
+  }, [chatInfo?.id, user?.id, otherUserId, chatId]);
+  useEffect(() => {
+    if (e2eState?.kind === 'ready') loadSecurity();
+  }, [e2eState?.kind, loadSecurity]);
+
+  // Also whenever the shown messages change (new ones arrived, the cache
+  // loaded): the marker only moves when there's something newer, and the
+  // server write is limited to one per 3 s (receipts.ts).
   useEffect(() => {
     if (!chatHidden && chatInfo?.id) markMessagesAsRead();
-  }, [chatHidden, chatInfo?.id]);
+  }, [chatHidden, chatInfo?.id, messages]);
+
+  // Can this chat send encrypted messages? Checked when the chat opens (and
+  // again when the connection returns: the other person may have activated).
+  useEffect(() => {
+    const id = chatInfo?.id;
+    if (!id || !user?.id) return;
+    let alive = true;
+    const check = () => {
+      if (!navigator.onLine) return;
+      chatE2eState(user.id, id).then((s) => { if (alive) setE2eState(s); }).catch(() => { /* offline: keep the last answer */ });
+    };
+    // The saved answer first (offline-first rule), then the server's.
+    setE2eState(cachedChatE2eState(user.id, id));
+    const other = chatInfo?.otherUser?.id;
+    setSecurity(other && other !== user.id && !isSelfChatId(id) && !isOfficialChatId(id) ? cachedContactSecurity(user.id, other) : null);
+    setSecuritySheet(null);
+    check();
+    window.addEventListener('online', check);
+    window.addEventListener('sweet-activated', check);
+    return () => {
+      alive = false;
+      window.removeEventListener('online', check);
+      window.removeEventListener('sweet-activated', check);
+    };
+  }, [chatInfo?.id, user?.id]);
 
   async function hydrateThenLoad(requestedChatId: string) {
     // Cache-first: if we've opened this chat before (including "switching
@@ -809,78 +899,39 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     }
   }
 
-  // ─── Load reactions for a single message and update centralized state ────────
-  const loadMessageReactions = useCallback(async (messageId: string) => {
+  // ─── Encrypted reactions (3c-a): one locked row per person per chat ─────────
+  // Everyone's reactions in this chat, unlocked on this device. The server
+  // can't see which message or which emoji.
+  const reactionsByUserRef = useRef<Map<string, ReactionMap>>(new Map());
+  const reactionsLoadRef = useRef<{ chatId: string; at: number } | null>(null);
+
+  const showReactionState = useCallback(() => {
+    if (!user?.id || !chatInfo?.id) return;
+    const byUser = new Map(reactionsByUserRef.current);
+    // My reactions waiting to be sent (offline) still show.
+    let mine = byUser.get(user.id) ?? {};
+    for (const q of queuedReactions(user.id, chatInfo.id)) mine = applyReaction(mine, q.messageId, q.emoji);
+    byUser.set(user.id, mine);
+    setMessageReactions(summarise(byUser, user.id) as Record<string, MessageReactionState>);
+  }, [user?.id, chatInfo?.id]);
+
+  // Called after messages load; one small request for the whole chat (skipped
+  // if it already ran for this chat in the last 2 s).
+  const loadAllReactions = useCallback(async (_msgs?: MessageType[]) => {
+    const chatId = chatInfo?.id;
+    if (!chatId || !user?.id || !navigator.onLine) { showReactionState(); return; }
+    const last = reactionsLoadRef.current;
+    if (last && last.chatId === chatId && Date.now() - last.at < 2000) return;
+    reactionsLoadRef.current = { chatId, at: Date.now() };
     try {
-      const { data } = await supabase
-        .from('message_reactions')
-        .select('*')
-        .eq('message_id', messageId);
-
-      if (!data) return;
-
-      const reactionMap = new Map<string, Reaction>();
-      const userMap: Record<string, string> = {};
-
-      data.forEach((r) => {
-        if (r.user_id === user?.id) {
-          userMap[r.reaction] = r.user_id;
-        }
-        const existing = reactionMap.get(r.reaction);
-        if (existing) {
-          existing.count++;
-        } else {
-          reactionMap.set(r.reaction, { reaction: r.reaction, user_id: r.user_id, count: 1 });
-        }
-      });
-
-      const reactions = Array.from(reactionMap.values());
-
-      setMessageReactions(prev => ({
-        ...prev,
-        [messageId]: { reactions, userMap },
-      }));
+      const byUser = await loadChatReactions(user.id, chatId);
+      if (chatInfo?.id !== chatId) return;
+      reactionsByUserRef.current = byUser;
+      showReactionState();
     } catch (err) {
-      console.error('Error loading reactions for message:', messageId, err);
+      console.error('Error loading reactions:', err);
     }
-  }, [user?.id]);
-
-  // ─── Load initial reactions for all visible messages after they arrive ───────
-  const loadAllReactions = useCallback(async (msgs: MessageType[]) => {
-    const ids = msgs.map(m => m.id);
-    if (ids.length === 0) return;
-
-    try {
-      const { data } = await supabase
-        .from('message_reactions')
-        .select('*')
-        .in('message_id', ids);
-
-      if (!data) return;
-
-      const nextReactions: Record<string, MessageReactionState> = {};
-
-      data.forEach((r) => {
-        if (!nextReactions[r.message_id]) {
-          nextReactions[r.message_id] = { reactions: [], userMap: {} };
-        }
-        const state = nextReactions[r.message_id];
-        if (r.user_id === user?.id) {
-          state.userMap[r.reaction] = r.user_id;
-        }
-        const existing = state.reactions.find(x => x.reaction === r.reaction);
-        if (existing) {
-          existing.count++;
-        } else {
-          state.reactions.push({ reaction: r.reaction, user_id: r.user_id, count: 1 });
-        }
-      });
-
-      setMessageReactions(nextReactions);
-    } catch (err) {
-      console.error('Error bulk-loading reactions:', err);
-    }
-  }, [user?.id]);
+  }, [user?.id, chatInfo?.id, showReactionState]);
 
   const handleInitiateCall = async (type: 'audio' | 'video') => {
     if (!chatInfo?.otherUser || !user) return;
@@ -905,10 +956,13 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     // Older pages still load on scroll-up (loadOlderMessages); reconnect
     // reconciles the recent window.
     const hidden = loadHiddenMessageIds();
-    // First received message not yet marked read = where the "Unread messages"
-    // divider goes. Computed BEFORE markMessagesAsRead flips them all to read.
+    // First received message after my "read up to here" marker = where the
+    // "Unread messages" divider goes. The marker is read BEFORE this open
+    // moves it forward.
+    const mine = await localMarker(chatInfo.id);
+    const mineAt = mine ? Date.parse(mine.at) : -Infinity;
     const firstUnreadId = (list: MessageType[]) =>
-      list.find((m) => m.sender_id !== user?.id && m.delivery_status !== 'read')?.id ?? null;
+      list.find((m) => m.sender_id !== user?.id && m.id !== mine?.id && Date.parse(m.created_at) > mineAt)?.id ?? null;
 
     try {
       const localMessages = await localDB.messages
@@ -954,7 +1008,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         .limit(MESSAGE_PAGE_SIZE);
 
       if (!error && data) {
-        const recent = [...data].reverse().filter((m) => !hidden.has(m.id)); // ascending for display, minus locally-hidden
+        const opened = (await decryptMessages(user!.id, data as any)) as unknown as MessageType[];
+        const recent = [...opened].reverse().filter((m) => !hidden.has(m.id)); // ascending for display, minus locally-hidden
         setMessages(recent);
         await localDB.messages.bulkPut(recent);
         loadAllReactions(recent);
@@ -984,7 +1039,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       if (error || !data || data.length === 0) return;
 
       const hidden = loadHiddenMessageIds();
-      const fresh = (data as unknown as MessageType[]).filter((m) => !hidden.has(m.id));
+      const opened = (await decryptMessages(user!.id, data as any)) as unknown as MessageType[];
+      const fresh = opened.filter((m) => !hidden.has(m.id));
       if (fresh.length === 0) return;
 
       await localDB.messages.bulkPut(fresh);
@@ -994,24 +1050,33 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         return toAdd.length ? [...prev, ...toAdd] : prev;
       });
       loadAllReactions(fresh);
-      markMessagesAsRead();
+      markMessagesAsRead(fresh);
     } catch (err) {
       console.warn('Message top-up failed:', err);
     }
   }
 
-  async function markMessagesAsRead() {
+  // Moves my locked "read up to here" marker (3d) to the newest message from
+  // the other person. Saved on this phone at once; the server copy is sent at
+  // most every 3 s (receipts.ts). `extra` = messages not in state yet (a live
+  // event that hasn't rendered).
+  async function markMessagesAsRead(extra?: MessageType[]) {
     if (!chatInfo?.id || !user) return;
     // Behind the vault gate (or still checking): the other person must not
     // see "read" for messages nobody has unlocked.
     if (chatHiddenRef.current) return;
-    const { error } = await supabase
-      .from('messages')
-      .update({ delivery_status: 'read' })
-      .eq('chat_id', chatInfo.id)
-      .neq('sender_id', user.id)
-      .neq('delivery_status', 'read');
-    if (error) console.error('Error marking as read:', error);
+    const chatId = chatInfo.id;
+    let newest: MessageType | null = null;
+    for (const m of [...messagesRef.current, ...(extra ?? [])]) {
+      if (m.chat_id !== chatId || m.sender_id === user.id) continue;
+      if (!newest || Date.parse(m.created_at) > Date.parse(newest.created_at)) newest = m;
+    }
+    if (!newest) return;
+    try {
+      await markRead(user.id, chatId, { at: newest.created_at, id: newest.id });
+    } catch (err) {
+      console.warn('Read marker not saved:', err);
+    }
   }
 
   function subscribeToMessages() {
@@ -1037,13 +1102,13 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
             .single();
 
           if (data && !error) {
-            const incomingMsg = data as unknown as MessageType;
+            const incomingMsg = (await decryptMessage(user!.id, data as any)) as unknown as MessageType;
             setMessages((prev) => {
               const exists = prev.find((m) => m.id === incomingMsg.id);
               if (exists) return prev.map((m) => (m.id === incomingMsg.id ? incomingMsg : m));
               return [...prev, incomingMsg];
             });
-            if (incomingMsg.sender_id !== user?.id) markMessagesAsRead();
+            if (incomingMsg.sender_id !== user?.id) markMessagesAsRead([incomingMsg]);
           }
         }
       )
@@ -1055,10 +1120,11 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           table: 'messages',
           filter: `chat_id=eq.${chatInfo.id}`,
         },
-        (payload) => {
+        async (payload) => {
+          const changed = (await decryptMessage(user!.id, payload.new as any)) as any;
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === payload.new.id ? { ...m, ...payload.new, profiles: m.profiles } : m
+              m.id === changed.id ? { ...m, ...changed, profiles: m.profiles } : m
             )
           );
         }
@@ -1076,22 +1142,73 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   function subscribeToReactions() {
     if (!chatInfo?.id) return;
 
+    // Only THIS chat's reaction rows, unlocked straight from the live event.
+    const chatId = chatInfo.id;
     const channel = supabase
-      .channel(`room-reactions:${chatInfo.id}`)
+      .channel(`room-reactions:${chatId}`)
       .on(
         'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'message_reactions',
-        },
-        (payload) => {
-          const messageId = (payload.new as any)?.message_id || (payload.old as any)?.message_id;
-          if (messageId) loadMessageReactions(messageId);
+        { event: '*', schema: 'public', table: 'chat_reactions', filter: `chat_id=eq.${chatId}` },
+        async (payload) => {
+          if (!user?.id) return;
+          if (payload.eventType === 'DELETE') {
+            const gone = (payload.old as { user_id?: string })?.user_id;
+            if (gone) reactionsByUserRef.current.delete(gone);
+          } else {
+            const row = payload.new as Parameters<typeof openReactionRow>[1];
+            const map = await openReactionRow(user.id, row);
+            if (map) reactionsByUserRef.current.set(row.user_id, map);
+          }
+          showReactionState();
         }
       )
       .subscribe();
 
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }
+
+  // ─── Ticks (3d): the other person's locked "read up to here" marker ─────────
+  // Only ever moves forward on screen (an older row can't take ticks away).
+  function showOthersRead(chatId: string, marker: ReadMarker) {
+    if (user?.id) saveOthersRead(user.id, chatId, marker);
+    setOthersRead((prev) => {
+      const cur = prev && prev.chatId === chatId ? prev.marker : null;
+      const best = furthest(cur, marker);
+      return best === cur && prev ? prev : { chatId, marker: best! };
+    });
+  }
+
+  async function loadOthersRead(chatId: string) {
+    if (!user?.id || !canHaveReceipts(chatId)) return;
+    try {
+      const byUser = await loadOthersReceipts(user.id, chatId);
+      // Direct chats: one other person (groups don't exist yet).
+      for (const marker of byUser.values()) showOthersRead(chatId, marker);
+    } catch (err) {
+      console.warn('Read ticks not loaded:', err);
+    }
+  }
+
+  function subscribeToReceipts() {
+    if (!chatInfo?.id || !user?.id || !canHaveReceipts(chatInfo.id)) return;
+    const chatId = chatInfo.id;
+    const me = user.id;
+    const channel = supabase
+      .channel(`room-receipts:${chatId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_receipts', filter: `chat_id=eq.${chatId}` },
+        async (payload) => {
+          if (payload.eventType === 'DELETE') return;
+          const row = payload.new as ReceiptRow;
+          if (row.user_id === me) return; // my own marker: the chat list handles it
+          const marker = await openReceiptRow(me, row);
+          if (marker) showOthersRead(chatId, marker);
+        }
+      )
+      .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
@@ -1162,12 +1279,22 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       setEditingMessage(null);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
       try {
+        const original = await localDB.messages.get(messageId);
         await localDB.messages.update(messageId, { content: messageContent, is_edited: true });
-        const { error } = await supabase
-          .from('messages')
-          .update({ content: messageContent, is_edited: true })
-          .eq('id', messageId)
-          .eq('sender_id', user.id);
+        // An edit gets a fresh lock (next step of the chain) and a new signature.
+        const { error } = await writeWithFreshKey(
+          () => messageFields(user.id, chatInfo.id, messageId, {
+            type: original?.type || 'text',
+            content: messageContent,
+            replyToId: original?.reply_to_id ?? null,
+          }),
+          (fields) => supabase
+            .from('messages')
+            .update({ ...fields, is_edited: true })
+            .eq('id', messageId)
+            .eq('sender_id', user.id),
+          chatInfo.id,
+        );
         if (error) throw error;
       } catch (err) {
         console.error('Failed to edit message:', err);
@@ -1176,6 +1303,10 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       return;
     }
 
+    if (e2eState?.kind === 'me_unactivated' && messageContent.length > UNACTIVATED_MAX_CHARS) {
+      showError(`Accounts that aren’t activated can send up to ${UNACTIVATED_MAX_CHARS} characters. Shorten it, or activate your account.`);
+      return;
+    }
     if (messageContent) learnFromMessage(messageContent);
     if ((!messageContent && !selectedFile && !audioBlob && !selectedVideo && !selectedDoc && !selectedGif) || !user || !chatInfo) return;
 
@@ -1292,16 +1423,25 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         finalMediaUrl = urlData.publicUrl;
       }
 
-      const { error } = await supabase.from("messages").insert({
-        id: tempId,
-        chat_id: chatInfo.id,
-        sender_id: user.id,
-        content: messageContent || (docToUpload ? docToUpload.name : (voiceToUpload ? "Voice Note" : null)),
-        type: messageType,
-        media_url: finalMediaUrl,
-        reply_to_id: replyToId,
-        delivery_status: 'sent'
-      });
+      // Locked on this phone before it leaves (encryption step 3b).
+      const { error } = await writeWithFreshKey(
+        () => messageFields(user.id, chatInfo.id, tempId, {
+          type: messageType,
+          content: messageContent || (docToUpload ? docToUpload.name : (voiceToUpload ? "Voice Note" : null)),
+          replyToId: replyToId,
+          fileName: docToUpload?.name ?? null,
+          // GIF link goes inside the lock (3c-c); uploads keep theirs until Phase 4.
+          mediaUrl: gifToSend ? finalMediaUrl : null,
+        }),
+        (fields) => supabase.from("messages").insert({
+          id: tempId,
+          chat_id: chatInfo.id,
+          sender_id: user.id,
+          media_url: finalMediaUrl,
+          ...fields,
+        }),
+        chatInfo.id,
+      );
 
       if (error) throw error;
 
@@ -1325,22 +1465,45 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       setRecordedAudioUrl(null);
       setRecordingDuration(0);
     } catch (error) {
+      // Unactivated Sweet ID account over its daily limit: the database said
+      // no, so retrying would never work. Take the message back and explain.
+      if (String((error as { message?: string })?.message ?? '').includes('SWEET_LIMIT_MESSAGES')) {
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        await localDB.messages.delete(tempId);
+        showError('Accounts that aren’t activated can send 10 messages a day. Activate your account to send more.');
+        return;
+      }
+      if (String((error as { message?: string })?.message ?? '').includes('SWEET_LIMIT_LENGTH')) {
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        await localDB.messages.delete(tempId);
+        showError('Accounts that aren’t activated can send up to 50 characters per message.');
+        return;
+      }
+      if (error instanceof E2eError && error.code === 'member_not_ready') {
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        await localDB.messages.delete(tempId);
+        showError('This person hasn’t activated their account yet. You can message them once they do.');
+        return;
+      }
       // Whether this failed because the connection just dropped mid-send, or
       // for a real reason, queue it — the outbox will keep retrying
       // automatically, and the user can also tap it to retry manually.
       await queueForLater(error);
     }
-  }, [newMessage, selectedFile, audioBlob, selectedVideo, selectedDoc, selectedGif, user, chatInfo, videoPreview, recordedAudioUrl, imagePreview, editingMessage, replyingTo, showError]);
+  }, [newMessage, selectedFile, audioBlob, selectedVideo, selectedDoc, selectedGif, user, chatInfo, videoPreview, recordedAudioUrl, imagePreview, editingMessage, replyingTo, showError, e2eState]);
 
    useEffect(() => {
   // Ensure subscription definitions stay completely unconditional
     if (!chatInfo?.id) return;
 
     loadMessages();
-    markMessagesAsRead();
+    loadOthersRead(chatInfo.id);
     const messageUnsubscribe = subscribeToMessages();
     const typingUnsubscribe = subscribeToTyping();
     const reactionsUnsubscribe = subscribeToReactions();
+    const receiptsUnsubscribe = subscribeToReceipts();
+    const leavingChatId = chatInfo.id;
+    const me = user?.id;
 
     // Merge messages the app-wide sync writes to localDB into this open chat —
     // covers messages that arrived just BEFORE the chat was opened (which the
@@ -1365,7 +1528,10 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       if (messageUnsubscribe) messageUnsubscribe();
       if (typingUnsubscribe) typingUnsubscribe();
       if (reactionsUnsubscribe) reactionsUnsubscribe();
+      if (receiptsUnsubscribe) receiptsUnsubscribe();
       storeUnsubscribe();
+      // Leaving the chat: send my read marker now, not after the 3 s wait.
+      if (me) flushReceiptNow(me, leavingChatId);
     };
   }, [chatInfo?.id, chatInfo?.otherUser?.id]);
 
@@ -1390,7 +1556,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         if (error || !data) return;
 
         const hidden = loadHiddenMessageIds();
-        const recent = ([...data].reverse() as unknown as MessageType[]).filter((m) => !hidden.has(m.id));
+        const opened = (await decryptMessages(user!.id, data as any)) as unknown as MessageType[];
+        const recent = ([...opened].reverse()).filter((m) => !hidden.has(m.id));
         if (recent.length === 0) return;
 
         await localDB.messages.bulkPut(recent);
@@ -1402,7 +1569,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           );
         });
         loadAllReactions(recent);
-        markMessagesAsRead();
+        markMessagesAsRead(recent);
+        loadOthersRead(chatId);
       } catch (err) {
         console.error('Reconnect reconcile failed:', err);
       }
@@ -1587,7 +1755,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           .order('created_at', { ascending: false })
           .limit(MESSAGE_PAGE_SIZE);
         if (!error && data) {
-          olderPage = [...data].reverse() as unknown as MessageType[];
+          olderPage = [...((await decryptMessages(user!.id, data as any)) as unknown as MessageType[])].reverse();
           await localDB.messages.bulkPut(olderPage);
           reachedStart = data.length < MESSAGE_PAGE_SIZE;
         }
@@ -1692,7 +1860,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           .from('messages')
           .select('*, profiles(display_name, avatar_url, username)')
           .in('id', stillMissing);
-        (data as unknown as MessageType[] | null)?.forEach((m) => { resolved[m.id] = m; });
+        const opened = data ? ((await decryptMessages(user!.id, data as any)) as unknown as MessageType[]) : [];
+        opened.forEach((m) => { resolved[m.id] = m; });
       }
 
       if (!cancelled && Object.keys(resolved).length > 0) {
@@ -1992,6 +2161,16 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
                   <p className="text-[10px] opacity-80 uppercase tracking-widest font-bold mt-0.5">Notes to self</p>
                 </div>
               </div>
+            ) : isOfficialChatId(chatInfo.id) ? (
+              <div className="flex items-center gap-2 md:gap-3 min-w-0">
+                <div className="w-10 h-10 md:w-12 md:h-12 rounded-full bg-white/20 backdrop-blur-sm flex items-center justify-center border-2 border-white/50 text-xl">🍬</div>
+                <div className="min-w-0">
+                  <h2 className="text-base md:text-lg font-bold truncate flex items-center gap-1">
+                    Sweet <BadgeCheck className="w-4 h-4" aria-label="Official" />
+                  </h2>
+                  <p className="text-[10px] opacity-80 uppercase tracking-widest font-bold mt-0.5">Official · security messages</p>
+                </div>
+              </div>
             ) : chatInfo.type === 'direct' && chatInfo.otherUser ? (
               <button
                 onClick={() => setShowProfileView(true)}
@@ -2011,8 +2190,11 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h2 className="text-base md:text-lg font-bold truncate max-w-[150px] md:max-w-none">
-                    {chatInfo.otherUser.display_name}
+                  <h2 className="text-base md:text-lg font-bold truncate max-w-[150px] md:max-w-none flex items-center gap-1">
+                    <span className="truncate">{chatInfo.otherUser.display_name}</span>
+                    {security?.checked && (
+                      <ShieldCheck className="w-4 h-4 flex-shrink-0" aria-label="Candy Check done" />
+                    )}
                   </h2>
                   <p className="text-[10px] opacity-80 font-bold uppercase tracking-widest mt-0.5">
                     {isUserOnline(chatInfo.otherUser.id) ? (
@@ -2040,7 +2222,9 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           </div>
 
           <div className="flex items-center gap-1 md:gap-2">
-            {!isSelfChatId(chatInfo.id) && (
+            {/* No calls with your own notes or the official Sweet account. */}
+            {/* Also none while either side isn't activated (owner's rule). */}
+            {!isSelfChatId(chatInfo.id) && !isOfficialChatId(chatInfo.id) && e2eState?.kind !== 'me_unactivated' && e2eState?.kind !== 'waiting' && (
               <>
                 <button
                   onClick={() => handleInitiateCall('audio')}
@@ -2058,8 +2242,18 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
               chatId={chatInfo.id}
               onClose={() => { }}
               theme={theme}
-              onViewProfile={chatInfo.otherUser ? () => setShowProfileView(true) : undefined}
+              onViewProfile={chatInfo.otherUser && !isOfficialChatId(chatInfo.id) ? () => setShowProfileView(true) : undefined}
               onOpenTheme={() => setShowThemeSheet(true)}
+              encryption={
+                isOfficialChatId(chatInfo.id) ? undefined
+                : e2eState === null ? 'checking'
+                : e2eState.kind === 'ready' ? 'ready'
+                : e2eState.kind === 'waiting' ? 'waiting'
+                : e2eState.kind === 'me_unactivated' ? 'unactivated'
+                : undefined
+              }
+              otherName={chatInfo.otherUser?.display_name}
+              onCandyCheck={security ? () => setSecuritySheet('candy') : undefined}
             />
           </div>
         </div>
@@ -2074,6 +2268,17 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           <OfflineBadge theme={theme} mobileOnly surface="dark" />
         </div>
       </div>
+
+      {/* Key-change warning (3e-b): its own bar right below the header, in
+          the chat until the new keys are accepted or checked. */}
+      {security?.changed && (
+        <KeyChangeBar
+          name={chatInfo.otherUser?.display_name || 'This person'}
+          onExplain={() => setSecuritySheet('explain')}
+          onCheck={() => setSecuritySheet('candy')}
+          onAccept={() => setSecuritySheet('accept')}
+        />
+      )}
 
       {/* Messages + the hearts behind them. The hearts layer lives in this
           wrapper, not in the scrolling list, so they don't scroll with the
@@ -2106,12 +2311,32 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           </div>
         )}
 
+        {/* 🔒 line (3e-a): encrypted chats only. The official chat and
+            unactivated / waiting chats have their own notes below. */}
+        {e2eState?.kind === 'ready' && !isOfficialChatId(chatInfo.id) && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setShowE2eInfo(true); }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-th-card/80 border border-th-border text-[11px] text-th-ink-soft hover:text-th-ink transition-colors text-center"
+            >
+              <Lock className="w-3 h-3 flex-shrink-0" />
+              <span>
+                {isSelfChatId(chatInfo.id)
+                  ? 'Only you can read your Saved Messages. Tap to learn more.'
+                  : 'Messages are end-to-end encrypted. Tap to learn more.'}
+              </span>
+            </button>
+          </div>
+        )}
+
         <MessageList
           messages={messages}
           replyParents={replyParents}
           messageReactions={messageReactions}
           highlightedMessageId={highlightedMessageId}
           unreadDividerId={unreadDividerId}
+          othersRead={othersReadShown}
           userId={user?.id}
           chatId={chatInfo.id}
           hasSharedTheme={!!chatTheme.shared}
@@ -2243,6 +2468,23 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           </div>
         )}
 
+        {isOfficialChatId(chatId) ? (
+          <p className="max-w-6xl mx-auto text-center text-xs text-th-ink-soft py-3">
+            🔒 Only Sweet sends messages here. They’re about your account’s security.
+          </p>
+        ) : e2eState?.kind === 'waiting' ? (
+          <p className="max-w-6xl mx-auto text-center text-sm text-th-ink-soft py-3 px-4">
+            ⏳ Waiting for <b>{chatInfo?.otherUser?.display_name || 'this person'}</b> to activate their account.
+            You can message them once they do, so everything you send is end-to-end encrypted.
+          </p>
+        ) : (
+        <>
+        {e2eState?.kind === 'me_unactivated' && (
+          <p className={`max-w-6xl mx-auto text-xs px-2 pb-1 flex justify-between gap-2 ${newMessage.length > UNACTIVATED_MAX_CHARS ? 'text-red-600' : 'text-th-ink-soft'}`}>
+            <span>Not activated: up to {UNACTIVATED_MAX_CHARS} characters, not encrypted. Activate your account to unlock everything.</span>
+            <span className="tabular-nums flex-shrink-0">{newMessage.length}/{UNACTIVATED_MAX_CHARS}</span>
+          </p>
+        )}
         <form onSubmit={handleSendMessage} className="flex items-end gap-2 max-w-6xl mx-auto relative">
           <input
             type="file"
@@ -2366,6 +2608,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
             </button>
           </div>
         </form>
+        </>
+        )}
       </div>
 
       {showSweetKeyboard && (
@@ -2416,6 +2660,51 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           userId={chatInfo.otherUser.id}
           theme={theme}
           onClose={() => setShowProfileView(false)}
+        />
+      )}
+
+      {showE2eInfo && (
+        <E2eInfoSheet
+          name={chatInfo.otherUser?.display_name || chatInfo.name || ''}
+          isSelf={isSelfChatId(chatInfo.id)}
+          onClose={() => setShowE2eInfo(false)}
+          onCandyCheck={security ? () => { setShowE2eInfo(false); setSecuritySheet('candy'); } : undefined}
+        />
+      )}
+
+      {securitySheet === 'candy' && security && (
+        <CandyCheckSheet
+          name={chatInfo.otherUser?.display_name || 'them'}
+          security={security}
+          onClose={() => setSecuritySheet(null)}
+          onMatch={() => {
+            if (!user?.id) return;
+            confirmCandyMatch(user.id, security.userId, security.fp);
+            setSecurity({ ...security, changed: false, checked: true, checkedAt: Date.now() });
+            setSecuritySheet(null);
+            showSuccess('Candy Check done ✅ Nobody is in the middle.');
+          }}
+        />
+      )}
+      {securitySheet === 'explain' && security && (
+        <KeyChangeExplainSheet
+          name={chatInfo.otherUser?.display_name || 'This person'}
+          onClose={() => setSecuritySheet(null)}
+          onCheck={() => setSecuritySheet('candy')}
+          onAccept={() => setSecuritySheet('accept')}
+        />
+      )}
+      {securitySheet === 'accept' && security && (
+        <KeyChangeAcceptSheet
+          name={chatInfo.otherUser?.display_name || 'this person'}
+          onClose={() => setSecuritySheet(null)}
+          onCheck={() => setSecuritySheet('candy')}
+          onAcceptAnyway={() => {
+            if (!user?.id) return;
+            acceptNewKeys(user.id, security.userId, security.fp);
+            setSecurity({ ...security, changed: false, checked: false, checkedAt: null });
+            setSecuritySheet(null);
+          }}
         />
       )}
 
