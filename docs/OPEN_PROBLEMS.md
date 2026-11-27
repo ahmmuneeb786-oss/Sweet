@@ -47,6 +47,8 @@ and an activated friend (A). Tick each line when done.
   "waiting for activation" chat with B it says "Available once B activates their account." No 🔒 line in either.
 - [ ] **3e-c key packing:** nothing happens for an unactivated account (no errors); after activation it packs normally (needs keys older than 7 days, or the test switch).
 - [ ] **3e-b Candy Check:** no "Candy Check" in the menu and no key-change bar in chats with B (B has no keys yet); after B activates, Candy Check works.
+- [ ] **3e-d-2 chip check:** with `SWEET_ATTEST_TEST_RED` = B's user id, B's activation shows the WARNING (never a block) and can continue.
+- [ ] **3e-d-1 rooted phone:** with the fake switch (`sweet.dev.fakeRoot` = `su`) on B's phone: the warning and the "Rooted device" switch still show; nothing errors (B has no chat keys, so protective mode has nothing to do); after B activates, protective keys work.
 
 ### 4. Native status/navigation bar colours don't apply in the Android app
 - `SweetChromePlugin.java` + `src/lib/native/systemBars.ts`. Deferred since Phase 0.5.
@@ -142,6 +144,36 @@ and an activated friend (A). Tick each line when done.
   on each list load, only to find each chat's newest message and count unread. Fix idea: fetch only the newest message per chat
   (a small SQL function / view), and count unread from the local cache (3d already keeps the read marker locally).
 - **Check:** dashboard → Reports → Database (Disk IO) and Query Performance (heaviest queries).
+
+### 24. Reminder: the local message cache is plain text, also on rooted phones (owner, 2026-11-24, 3e-d R-3)
+- Root malware can copy Sweet's stored messages straight from the phone's storage (no key needed). Protective mode doesn't cover it.
+- Idea discussed: on rooted phones, lock the local cache with a chip key (costs a little speed when opening chats). Owner: keep
+  plain text for now (Q5 stands), decide later.
+
+### 25. Screenshot / screen-recording blocking (owner, 2026-11-24, 3e-d R-4)
+- Was suggested for rooted phones now (`FLAG_SECURE`, so screen-reading spyware sees black). Owner: **not now**; do it ONCE for
+  the whole app together with the planned screenshot rules (block + let the user allow the other person to take screenshots,
+  PHASE0 §2), including the rooted-phone case.
+
+### 26. ⚠️ Make Sweet's release signing key (needed before the 3e-d-2 test, and for launch) (2026-11-26)
+- Today every APK is signed with this PC's automatic **debug key** (`%USERPROFILE%\.android\debug.keystore`). If this PC dies or
+  is reset, that key is gone and no phone can update Sweet any more. 3e-d-2 (hardware attestation) proves "this is the real Sweet"
+  by the signing key's fingerprint, so it must be the final key.
+- **The owner creates it himself** (nobody issues it): see DEV_SETUP "Release signing key". Keep 2 private backups + the passwords.
+- **Switching keys means uninstalling Sweet once** on each phone (Android refuses an update signed by another key). That wipes the
+  phone's chip keys → the phone re-joins with Candy Match (from the PC) or the Candy Key. Do it once, at a planned moment.
+- If Sweet is ever published on Google Play, Play uses its own "app signing key": its fingerprint (Play Console → App integrity)
+  must then be added to `sweet-id` as well.
+
+### 27. 3e-d-1 test "hourly keys saved as `time`" not done yet (2026-11-26)
+- TESTING.md → 3e-d-1 item 6 (Part 4C of the guided test): with `sweet.dev.fakeRoot` = `su` on the PC site, send in a chat whose newest
+  key is over 1 hour old → `chat_key_epochs` gets a new row with reason **`time`** (never `protective`); idle → no new rows.
+  Needs about an hour of waiting; the owner will do it later. Everything else in 3e-d-1 passed. **Pending test.**
+
+### 28. 3e-d-2 test item 5 "recovery is blocked on a 🔴 phone" not done yet (owner, 2026-11-27)
+- TESTING.md → 3e-d-2 item 5: log out on the phone, set the secret `SWEET_ATTEST_TEST_RED` = `all`, open "Recover your account" →
+  the block sheet shows BEFORE anything can be typed, then it goes back to login. Unset the secret afterwards. **Pending test.**
+  (Same block code as the new Candy Key / password screens, which passed.)
 
 ### 23. 3e-c "key archive packing" test not done yet (2026-11-22)
 - Built and installed; migration 12 (`chat_key_bundles`) is pasted. TESTING.md → 3e-c: on the PC site set Local Storage

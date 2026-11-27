@@ -16,10 +16,32 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Sweet's release signing key (OPEN_PROBLEMS #26, 3e-d-2). The key and its
+    // passwords live OUTSIDE git: android/keystore.properties (git-ignored) says
+    // where. When that file exists, debug AND release builds are signed with it,
+    // so the phone's chip can prove "this is the real Sweet". Without it, builds
+    // fall back to this PC's automatic debug key.
+    def keystorePropsFile = rootProject.file("keystore.properties")
+    def keystoreProps = new Properties()
+    if (keystorePropsFile.exists()) keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    signingConfigs {
+        if (keystorePropsFile.exists()) {
+            sweetRelease {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (keystorePropsFile.exists()) signingConfig signingConfigs.sweetRelease
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (keystorePropsFile.exists()) signingConfig signingConfigs.sweetRelease
         }
     }
 }

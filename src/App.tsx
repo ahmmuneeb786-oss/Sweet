@@ -55,6 +55,11 @@ async function preloadFaceModelsForLockedChats(uid: string) {
 import { VisitTrackingProvider, useVisitTracking } from './contexts/VisitTrackingContext';
 import { ActivationReminder } from './components/sweetId/ActivationReminder';
 import { wipeAllKeys } from './lib/e2e/keyring';
+import { RootedDeviceWarning } from './components/sweetId/RootedDeviceWarning';
+import { checkIntegrity } from './lib/native/integrity';
+import { isNativeApp } from './lib/platform';
+import { App as CapApp } from '@capacitor/app';
+import type { PluginListenerHandle } from '@capacitor/core';
 
 // Define the interface for our GIF objects
 export interface GifItem {
@@ -164,10 +169,24 @@ function AppContent() {
 
   // Encrypted chats: no unlocked chat key stays in memory while Sweet is in
   // the background (PHASE3_PLAN §7). They reopen silently on return.
+  // 3e-d-1: on the phone, the native "pause" (app hidden OR screen turned off)
+  // wipes them too, in case the WebView doesn't report itself hidden; and the
+  // rooted-phone check runs again when Sweet comes back to the front.
   useEffect(() => {
-    const onHide = () => { if (document.visibilityState === 'hidden') wipeAllKeys(); };
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') wipeAllKeys();
+      else void checkIntegrity();
+    };
     document.addEventListener('visibilitychange', onHide);
-    return () => document.removeEventListener('visibilitychange', onHide);
+    const subs: Promise<PluginListenerHandle>[] = [];
+    if (isNativeApp()) {
+      subs.push(CapApp.addListener('pause', () => wipeAllKeys()));
+      subs.push(CapApp.addListener('resume', () => void checkIntegrity()));
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      for (const s of subs) void s.then((h) => h.remove());
+    };
   }, []);
 
   // Storage tidy-up (Candy Jar): index saved photos, apply the Sugar Diet
@@ -503,6 +522,7 @@ if (loading || profileSyncLoading) {
     <div>
       {/* Sweet ID accounts: "activate your account" on every open until done. */}
       {!isAppLocked && <ActivationReminder userId={user.id} username={profile?.username} />}
+      {!isAppLocked && <RootedDeviceWarning />}
       {/* Lock screen always wins over the chats-loading splash — showing
           "Loading your chats..." on top of (or racing against) a lock
           screen was the original flash bug. Overlay, not a blocking early

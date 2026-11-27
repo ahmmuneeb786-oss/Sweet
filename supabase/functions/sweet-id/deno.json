@@ -1,0 +1,5 @@
+{
+  "imports": {
+    "@noble/curves/nist.js": "npm:@noble/curves@2.4.0/nist.js"
+  }
+}

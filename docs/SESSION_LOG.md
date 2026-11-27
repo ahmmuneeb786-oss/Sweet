@@ -121,3 +121,53 @@ Details live in [encryption/PROGRESS.md](encryption/PROGRESS.md) and the phase f
 - Owner ended the day. Pending: #23 (3e-c test). Candy Check now 6 candies + 10 characters (installed, tests pass).
 
 **Summary of session 6 (2026-11-22):** 3d encrypted ticks ✅ (no "delivered", offline "Saved" icon, unread counts on the phone, `delivery_status`/`status` dropped; fixed tick flash + official-chat badge). 3e-a Refresh keys + 🔒 sheet ✅ mostly (button test → #21). 3e-b Candy Check (6 candies + 10 characters) + key-change warning bar built, test pending (bar test waits for 3e-e). 3e-c key archive packing built, migration 12 pasted, test → #23. New owner rules: **offline first** (store everything read from the DB on the device, read it first) and **unactivated tests → #18**. New pending: #16 more symptoms, #19 offline-first for older screens, #20 shield info in friend's profile, #21 Refresh test, #22 Disk IO warning, #23 3e-c test. 139+ tests pass. **Next: 3e-d (rooted phone detection), already approved.**
+
+## Session 7: 2026-11-24 → 2026-11-26
+- Read all docs; confirmed Phase 3 is fully planned (only 3e-e has open questions). Pending list stays as it is until Phase 3 is done (owner).
+- **3e-d planning** (PHASE3_PLAN §15.5). Code check found: protective mode is never switched on (`lockWithNextStep` passes no flag); a
+  privacy leak (reason `protective` would reveal a rooted phone → use `time`); no 30 s chain wipe yet; screen-off wipe to be confirmed.
+  Owner: yes to all (Q-3e-d-2..4). Owner asked about Google for important things → explained 3 layers; **chose 1 + 2** (own checks +
+  hardware key attestation), no Play Integrity. R-2: **block** Candy Key / recovery / Reset my keys on 🔴 phones (activation on the only
+  phone allowed with a warning). Google only on the server (public revocation list, fetched on demand, nothing stored). **Split into
+  3e-d-1 and 3e-d-2.** New pending: #24 local cache plain on rooted phones, #25 screenshot blocking (whole app, once), #26 release
+  signing key (steps in DEV_SETUP; `.gitignore` now ignores `*.jks`, `*.keystore`, `keystore.properties`).
+- Owner made the release signing key (outside the project, in his keys folder). Said "go" for 3e-d-1.
+- **3e-d-1 built** (details: PHASE3_PLAN §15.5 "3e-d-1 built"): native `SweetIntegrityPlugin.java`, `integrity.ts` + `integrityRules.ts`
+  (+6 tests), `protective.ts`, hourly keys saved as `time`, 10 s key caches with wipe timers, 30 s send-chain wipe, native pause wipes
+  keys, warning screen + "Rooted device" switch. No server change. 145 tests pass; type check only shows the old #5. APK built.
+  Not tested yet (TESTING.md 3e-d-1); unactivated part → #18.
+- **3e-d-1 tested ✅ (owner, 2026-11-26):** Redmi shows nothing (real check clean); fake finding, warning, "Remind me next time", switch on/off,
+  the warning's button, "something new" (su,hooking), clean phone forgets the switch, sends after the 30 s chain wipe, screen off/on.
+  Left for later: the hourly `time` key check in the dashboard → OPEN_PROBLEMS #27. Next: 3e-d-2.
+- **3e-d-2 built** (owner: "start 3e-d-2"): `sweet-id/attestation.ts` (own DER/X.509 reader, chain check against Google's 2 pinned root keys,
+  key description: challenge, bootloader, boot state, package + signing digest, security level; red/yellow/green; +10 tests with an
+  OpenSSL-made fake chain), `sweet-id` actions `attest-challenge` / `attest-verify` (single-use pass, nothing stored; Google's revoked list
+  fetched on demand, 6 h in memory), `candy-key-replace` and `recover-start` need a pass from a phone; Java `SweetIntegrityPlugin.attest`;
+  app `attest.ts` + `PhoneTrust.tsx` (block: new Candy Key, recovery, password-with-Candy-Key; warn: activation, approving a device or a
+  password change, password change by approval). `build.gradle` signs with the release key when `android/keystore.properties` exists.
+  No migration. 155 tests pass. Not deployed / tested yet.
+- Signing switch: `android/keystore.properties` made by the owner; deny rules in the owner's `~/.claude/settings.json` block every Claude
+  session from the key files / keys folder (memory `never-read-secrets`). APK now signed "CN=Sweet", SHA-256
+  `50f00c401045eb832b639ce063ff67658a74f1e25c77c043bc691a8b4f075f3c` (→ secret `SWEET_APP_CERT_SHA256`). Redmi: uninstalled + installed
+  (owner confirmed). Found: a PC can't approve a new sign-in (needs a phone fingerprint), so the Redmi couldn't re-join from the PC.
+- Owner chose a full test-data wipe (doesn't know which Candy Key belongs to which test account). `supabase/scripts/wipe_test_data.sql`
+  updated for Phase 3 (dropped `message_reactions` removed; added `chat_key_bundles`, `chat_receipts`, `chat_reactions`, `chat_key_copies`,
+  `chat_key_epochs`, `e2e_device_keys`).
+
+**Summary of session 7 (2026-11-24 → 26):** 3e-d planned (layers 1 + 2, no Play Integrity, split). **3e-d-1 ✅** (own checks, warning, "Rooted device"
+switch, protective mode; hourly-key dashboard check → #27). **3e-d-2 built** (hardware attestation, real Redmi chain verified green, 156 tests).
+Release signing key wired + in use; Claude blocked from secrets by deny rules. Wipe script updated for Phase 3. **Resume: PROGRESS "Where we
+stopped" a–d** (wipe → deploy + secret → new account on the Redmi → TESTING 3e-d-2). New pending: #24, #25, #26, #27.
+
+## Session 8: 2026-11-27
+- Owner wiped test data, made a fresh account, deployed `sweet-id`; secrets `SWEET_APP_CERT_SHA256` + test `SWEET_ATTEST_TEST_RED` set.
+- 3e-d-2 test Part 1 (normal phone) ✅: "Checking this phone's security chip…" then normal (new Candy Key, password-with-Candy-Key).
+- Part 2 (fake 🔴) FAILED: not blocked. Cause (probed inside the app): `attest-verify` crashed (500). The Redmi chain has a P-384 key signing
+  with SHA-256, which the server's WebCrypto (Deno) refuses, and `signedBy` returned the verify promise without `await`, so the refusal
+  escaped as a crash. Second bug: a failed check let BLOCK screens continue. Fixes: EC signatures via `@noble/curves` (deno.json maps it
+  to npm:@noble/curves@2.4.0; same version in node_modules for tests), `return await` for RSA; PhoneTrust: a failed check now stops block
+  screens ("Couldn't check this phone", try again online). 156 tests pass. App updated on the Redmi (same key, no data lost).
+  Needs: redeploy `sweet-id`, then Part 2 again.
+- deno.json fixed (exact mapping `@noble/curves/nist.js` → `npm:@noble/curves@2.4.0/nist.js`; a folder-style npm mapping can't bundle).
+  Redeployed. **3e-d-2 ✅**: Part 2 (fake 🔴) blocks new Candy Key + password-with-Candy-Key, warns on password-by-approval; test switch
+  removed, normal again. Recovery block test → OPEN_PROBLEMS #28 (owner).

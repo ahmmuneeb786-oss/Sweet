@@ -201,7 +201,10 @@ describe('when a fresh key is due', () => {
     expect(epochNeeded(cur, [ALI], now)).toBe('member');
     expect(epochNeeded({ ...cur, createdAt: now - EPOCH_LIFETIME_MS }, [ALI, SARA], now)).toBe('time');
     expect(epochNeeded({ ...cur, createdAt: now - EPOCH_LIFETIME_MS + 1 }, [ALI, SARA], now)).toBe(null);
-    expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS }, [ALI, SARA], now, { protective: true })).toBe('protective');
+    // protective mode: after 1 h, saved as plain 'time' (never reveals a rooted phone)
+    expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS }, [ALI, SARA], now, { protective: true })).toBe('time');
+    expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS + 1 }, [ALI, SARA], now, { protective: true })).toBe(null);
+    expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS }, [ALI, SARA], now)).toBe(null);
     expect(epochNeeded(cur, [ALI, SARA], now, { chainUsedUp: true })).toBe('time');
   });
 

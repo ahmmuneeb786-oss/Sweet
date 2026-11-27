@@ -31,3 +31,8 @@ backups/
 
 # vite-plugin-pwa dev service worker output
 dev-dist
+
+# Android signing keys (never commit)
+*.jks
+*.keystore
+keystore.properties

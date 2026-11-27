@@ -167,3 +167,10 @@ Context added: `candy-check` (hash name).
 - `sealed = sealTo(myIdentityHybridPub, bundle, ctx("chat.keybundle", chatId, userId, from, to))` — sealed to the owner's OWN identity key (derived from their secret, never from the directory). The range is in the context, so the server can't relabel it.
 - Readers check every key against `keyCommit` from the signed `chat_key_epochs` row, exactly like a single copy.
 Context added: `chat.keybundle`. Local: `sweet.e2e.packAt.<me>` (last pack time); test switch `sweet.dev.packAgeDays`.
+
+**Rooted / modified phone (3e-d-1)** (`src/lib/native/integrity.ts`, rules `integrityRules.ts`, native `SweetIntegrityPlugin.java`):
+- Finding kinds (never rename): `su`, `root_app`, `hooking`, `debugger`, `test_keys`, `debuggable_system`, `bootloader_unlocked`.
+- Local, per PHONE (not per account; NOT wiped on log out; never sent to the server): `sweet.integrity.found` = `{kinds, at}` (last
+  check), `sweet.integrity.ack` = `{kinds, at}` (the "Rooted device" switch: the kinds it was turned on for; cleared when nothing is found).
+- Test switch: `sweet.dev.fakeRoot` = comma list of kinds.
+- Protective-mode epochs use reason `time` (reason `protective` is no longer written; still accepted for old rows).

@@ -2,7 +2,7 @@
 // Candy Key (+ password, unless forgotten). Then either a device you still
 // have approves (Candy Match), or, if all devices are lost, a 24-hour safety
 // wait that every device on the account can cancel.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Eye, EyeOff, Lock, User, LifeBuoy } from 'lucide-react';
 import { usePerformance } from '../../contexts/PerformanceContext';
 import { CandyKeyInput } from './CandyKeyInput';
@@ -10,6 +10,8 @@ import { newPasswordKeys, normalizeUsername, startRecovery, SweetIdError } from 
 import { holdNewPassword, startPendingLogin, thisDeviceKind, type PendingLogin } from '../../lib/sweetId/candyMatch';
 import { holdRecovery, type RecoveryState } from '../../lib/sweetId/recovery';
 import { wipe } from '../../lib/crypto';
+import { usePhoneTrust } from './PhoneTrust';
+import { attestPassForAction } from '../../lib/sweetId/attest';
 
 function strength(p: string): 'weak' | 'medium' | 'strong' {
   const score = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((r) => r.test(p)).length + (p.length >= 8 ? 1 : 0);
@@ -32,6 +34,22 @@ export function RecoveryFlow({ onBack, onApproval, onWait }: {
   const [lost, setLost] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const trust = usePhoneTrust();
+
+  // 3e-d-2: the Candy Key is typed on this screen. On a 🔴 phone, stop BEFORE
+  // anything is typed (a check at "Continue" would come too late).
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      const ok = await trust.guard('block', 'recovering your account', { signedIn: false });
+      if (!ok && !gone) onBack();
+    })();
+    return () => {
+      gone = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const u = normalizeUsername(username);
   const passOk = forgot ? password.length > 0 && password === confirm && strength(password) !== 'weak' : password.length > 0;
@@ -56,7 +74,12 @@ export function RecoveryFlow({ onBack, onApproval, onWait }: {
     setBusy(true);
     setError('');
     try {
-      const r = await startRecovery({ username: u, words, password: forgot ? undefined : password, lost: !!lost, deviceKind: thisDeviceKind() });
+      const attestPass = await attestPassForAction({ signedIn: false });
+      const r = await startRecovery({ username: u, words, password: forgot ? undefined : password, lost: !!lost, deviceKind: thisDeviceKind(), attestPass });
+      if (r.status === 'attest_required') {
+        setError('Sweet couldn’t check this phone’s security chip. Check your connection and try again.');
+        return;
+      }
       if (r.status === 'invalid') {
         setError(forgot ? 'Username or Candy Key is wrong.' : 'Username, password or Candy Key is wrong.');
         return;
@@ -80,7 +103,11 @@ export function RecoveryFlow({ onBack, onApproval, onWait }: {
         onWait(state);
       }
     } catch (e) {
-      setError(e instanceof SweetIdError && e.code === 'network' ? 'No connection. Try again.' : e instanceof SweetIdError && e.code === 'rate_limited' ? 'Too many tries. Please wait a little.' : 'Something went wrong. Try again.');
+      setError(
+        e instanceof SweetIdError && e.code === 'phone_unsafe'
+          ? 'This phone’s security chip shows it isn’t safe for your Candy Key. Recover on another phone, or on a computer.'
+          : e instanceof SweetIdError && e.code === 'network' ? 'No connection. Try again.' : e instanceof SweetIdError && e.code === 'rate_limited' ? 'Too many tries. Please wait a little.' : 'Something went wrong. Try again.',
+      );
     } finally {
       setBusy(false);
     }
@@ -154,6 +181,7 @@ export function RecoveryFlow({ onBack, onApproval, onWait }: {
           {error && <p className="text-sm text-center text-red-600">{error}</p>}
         </div>
       </div>
+      {trust.element}
     </div>
   );
 }

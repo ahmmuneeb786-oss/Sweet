@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 import * as L from "./logic.ts"
+import * as A from "./attestation.ts"
 
 /*
   Sweet ID: the only door for username + password + fingerprint accounts
@@ -22,6 +23,9 @@ import * as L from "./logic.ts"
     Recovery: recover-params / -start / -poll / -claim; signed in: recover-get / -cancel, password-reset
     Important actions (signed in): pin-status, pin-set, candy-key-replace, password-info,
       password-change (Candy Key), password-change-request + approval-get / approval-decide
+    Phone check (3e-d-2, signed in or not): attest-challenge -> { challengeId, challenge }
+      attest-verify { challengeId, chain[], wantPass? } -> { level, reasons, passId? }
+      A phone needs a passId (not red) for candy-key-replace and recover-start.
 
   The server never receives the password: only a login key the phone derives
   from it with Argon2id. Usernames are stored only as HMAC(pepper, username).
@@ -717,6 +721,8 @@ async function recoverStart(req: Request, body: Record<string, unknown>) {
   const kind = body.deviceKind === "phone" ? "phone" : "computer"
   const candyKey = L.fromB64url(body.candyKey, 64)
   const loginKey = forgot ? null : L.fromB64url(body.loginKey, 64)
+  // 3e-d-2: the Candy Key is typed on THIS device. A phone must pass the chip check (not 🔴).
+  if (kind === "phone" && !await attestPassOk(body, null)) return json({ status: "attest_required" })
   const ch = await takeChallenge(body.challengeId, "recover")
   if (!ch || ch.login_lookup !== lookup || candyKey?.length !== 32 || (!forgot && loginKey?.length !== L.LOGIN_KEY_BYTES)) {
     return json({ status: "invalid" })
@@ -880,6 +886,96 @@ async function passwordReset(userId: string, body: Record<string, unknown>) {
   return json({ ok: true })
 }
 
+// ---- Phone check: hardware key attestation (3e-d-2) -----------------------------
+//
+// The phone's chip signs a statement about the phone (attestation.ts). A 🔴
+// phone (proven unlocked / modified / not the real Sweet / leaked chip key) is
+// refused the actions that show or take the Candy Key. NOTHING about the
+// verdict is stored: the only row is a short-lived, single-use "pass"
+// (sweet_challenges, deleted when used or by the cleanup job).
+//
+// Google is involved on the SERVER only: its public list of revoked chip keys
+// is fetched when a check runs and kept in this function's memory (6 h).
+// Nothing is saved in the database; if Google can't be reached, that part is
+// skipped (the user is never blocked because of Google).
+//
+// Secrets / settings:
+//   SWEET_APP_CERT_SHA256   SHA-256 of Sweet's signing certificate(s), hex, comma separated.
+//                           Unset = the "real Sweet app" part is skipped.
+//   SWEET_ATTEST_TEST_RED   TEST ONLY: "all" or comma-separated user ids treated as 🔴.
+//                           Remove after testing.
+
+const REVOKED_URL = "https://android.googleapis.com/attestation/status"
+let revokedCache: { set: Set<string>; at: number } | null = null
+
+async function revokedSerials(): Promise<Set<string> | null> {
+  if (revokedCache && Date.now() - revokedCache.at < 6 * 3600_000) return revokedCache.set
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 3000)
+  try {
+    const r = await fetch(REVOKED_URL, { signal: ctl.signal })
+    if (!r.ok) return revokedCache?.set ?? null
+    const j = await r.json()
+    const set = new Set(Object.keys(j?.entries ?? {}).map((s) => s.toLowerCase()))
+    revokedCache = { set, at: Date.now() }
+    return set
+  } catch {
+    return revokedCache?.set ?? null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function appDigests(): string[] {
+  return (Deno.env.get("SWEET_APP_CERT_SHA256") ?? "").split(",")
+    .map((s) => s.replace(/[^0-9a-fA-F]/g, "").toLowerCase()).filter((s) => s.length === 64)
+}
+
+function testRed(userId: string | null): boolean {
+  const v = (Deno.env.get("SWEET_ATTEST_TEST_RED") ?? "").trim()
+  if (!v) return false
+  if (v === "all") return true
+  return !!userId && v.split(",").map((s) => s.trim()).includes(userId)
+}
+
+/** Standard base64 (from the phone) → bytes, strict. */
+function fromStdB64(text: unknown, maxBytes: number): Uint8Array | null {
+  if (typeof text !== "string") return null
+  return L.fromB64url(text.replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_"), maxBytes)
+}
+
+async function attestChallenge(req: Request) {
+  const p = await peppers()
+  if (!await allowed(await L.networkBucket(p, "attest", clientIp(req)), 40, 600)) return fail("rate_limited", 429)
+  const userId = await signedInUser(req)
+  return json(await newChallenge("attest", userId ? { user_id: userId } : {}))
+}
+
+async function attestVerify(req: Request, body: Record<string, unknown>) {
+  const ch = await takeChallenge(body.challengeId, "attest")
+  const userId = await signedInUser(req)
+  if (!ch || (ch.user_id && ch.user_id !== userId)) return fail("bad_challenge")
+  const raw = Array.isArray(body.chain) ? body.chain.slice(0, A.MAX_CHAIN + 1) : []
+  const ders = raw.map((c) => fromStdB64(c, A.MAX_CERT_BYTES) ?? new Uint8Array())
+  const res = await A.verifyAttestation(ders, {
+    challenge: L.fromB64url(ch.challenge, 64) ?? new Uint8Array(),
+    packageName: "com.sweet.app",
+    appDigests: appDigests(),
+    revoked: await revokedSerials(),
+  })
+  const level = testRed(userId) ? "red" : res.level
+  const reasons: string[] = testRed(userId) ? [...res.reasons, "test_red"] : res.reasons
+  if (level === "red" || body.wantPass === false) return json({ level, reasons })
+  const pass = await newChallenge("attest-pass", userId ? { user_id: userId } : {})
+  return json({ level, reasons, passId: pass.challengeId })
+}
+
+/** A single-use pass from attest-verify (this phone was not 🔴 a moment ago). */
+async function attestPassOk(body: Record<string, unknown>, userId: string | null): Promise<boolean> {
+  const pass = await takeChallenge(body.attestPass, "attest-pass")
+  return !!pass && (pass.user_id ?? null) === userId
+}
+
 // ---- Important actions: PIN, new Candy Key, password change (2e-2) -----------
 
 type PinCheck = "ok" | "bad_pin" | "pin_locked" | "pin_required"
@@ -949,12 +1045,18 @@ async function pinSet(userId: string, body: Record<string, unknown>) {
 }
 
 /** A new Candy Key (old words stop working). Phone fingerprint + PIN if on. */
-async function candyKeyReplace(userId: string, body: Record<string, unknown>) {
+async function candyKeyReplace(req: Request, userId: string, body: Record<string, unknown>) {
   const p = await peppers()
   const params = L.fromB64url(body.candyKeyParams, 64)
   const lock = L.fromB64url(body.candyKeyLock, 256)
   const login = L.fromB64url(body.candyKeyVerifier, 64)
   if (!L.validArgon2Params(params) || !lock || lock.length < 60 || login?.length !== 32) return fail("bad_input")
+  // 3e-d-2: the new words are shown on THIS device. A phone must pass the chip check (not 🔴).
+  const sid = L.sessionIdFromJwt(bearer(req))
+  const { data: me } = sid
+    ? await admin.from("sweet_devices").select("kind").eq("user_id", userId).eq("session_id", sid).maybeSingle()
+    : { data: null }
+  if (me?.kind === "phone" && !await attestPassOk(body, userId)) return fail("attest_required", 403)
   if (!await phoneSigned(userId, body, "candy-key", await L.sha256(lock))) return fail("bad_signature")
   const pin = await checkPin(userId, body.pinKey)
   if (pin.result !== "ok") return pinFail(pin)
@@ -1105,6 +1207,8 @@ serve(async (req) => {
       case "recover-poll": return await recoverPoll(body)
       case "recover-claim": return await recoverClaim(body)
       case "recover-abort": return await recoverAbort(body)
+      case "attest-challenge": return await attestChallenge(req)
+      case "attest-verify": return await attestVerify(req, body)
       case "device-challenge":
       case "register-phone":
       case "status":
@@ -1149,7 +1253,7 @@ serve(async (req) => {
           case "password-reset": return await passwordReset(userId, body)
           case "pin-status": return await pinStatus(userId)
           case "pin-set": return await pinSet(userId, body)
-          case "candy-key-replace": return await candyKeyReplace(userId, body)
+          case "candy-key-replace": return await candyKeyReplace(req, userId, body)
           case "password-info": return await passwordInfo(userId)
           case "password-change": return await passwordChange(userId, body)
           case "password-change-request": return await passwordChangeRequest(req, userId, body)

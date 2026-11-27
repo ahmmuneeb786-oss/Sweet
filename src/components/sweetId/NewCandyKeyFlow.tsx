@@ -10,6 +10,9 @@ import { generateCandyKey } from '../../lib/sweetId/candyKey';
 import { replaceCandyKey } from '../../lib/sweetId/security';
 import { CandyKeySteps } from './CandyKeySteps';
 import { pinErrorText, usePinPrompt } from './PinPrompt';
+import { usePhoneTrust } from './PhoneTrust';
+import { attestPassForAction } from '../../lib/sweetId/attest';
+import { SweetIdError } from '../../lib/sweetId/client';
 
 export function NewCandyKeyFlow({ userId, onClose }: { userId: string; onClose: () => void }) {
   const { isLowPerfMode } = usePerformance();
@@ -18,9 +21,15 @@ export function NewCandyKeyFlow({ userId, onClose }: { userId: string; onClose: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const prompt = usePinPrompt();
+  const trust = usePhoneTrust();
 
   async function start() {
     setError('');
+    // 3e-d-2: the new words would be shown on this phone. A 🔴 phone stops here.
+    if (!await trust.guard('block', 'making a new Candy Key')) {
+      onClose();
+      return;
+    }
     setWords(await generateCandyKey());
     setStep('words');
   }
@@ -30,14 +39,26 @@ export function NewCandyKeyFlow({ userId, onClose }: { userId: string; onClose: 
     setError('');
     try {
       const t = (await supabase.auth.getSession()).data.session?.access_token ?? '';
+      const pass = await attestPassForAction();
       const pinKey = await prompt.ask(t);
       setStep('saving');
-      await replaceCandyKey(t, userId, words, pinKey);
+      await replaceCandyKey(t, userId, words, pinKey, pass);
       setWords([]);
       setStep('done');
     } catch (e) {
       setStep('words');
       const bio = biometricErrorCode(e);
+      const code = e instanceof SweetIdError ? e.code : '';
+      if (code === 'phone_unsafe' || code === 'attest_required') {
+        setError(code === 'phone_unsafe'
+          ? 'This phone’s security chip shows it isn’t safe for a new Candy Key. Your old Candy Key still works.'
+          : 'Sweet couldn’t check this phone’s security chip. Check your connection and try again. Your old Candy Key still works.');
+        return;
+      }
+      if (code === 'network') {
+        setError('No connection. Your old Candy Key still works. Try again.');
+        return;
+      }
       setError(pinErrorText(e) ?? (bio === 'CANCELLED' ? 'Fingerprint cancelled. Your old Candy Key still works.' : e instanceof Error && !/^[a-z_]+$/.test(e.message) ? e.message : 'Couldn’t save it. Your old Candy Key still works.'));
     } finally {
       setBusy(false);
@@ -96,6 +117,7 @@ export function NewCandyKeyFlow({ userId, onClose }: { userId: string; onClose: 
         </div>
       </div>
       {prompt.element}
+      {trust.element}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { loadArkFromDevice } from '../../lib/sweetId/accountKeys';
 import { openLabel } from '../../lib/sweetId/candyMatch';
 import { deriveKey, initCrypto, wipe } from '../../lib/crypto';
 import { pinErrorText, usePinPrompt } from './PinPrompt';
+import { usePhoneTrust } from './PhoneTrust';
 
 async function token() {
   return (await supabase.auth.getSession()).data.session?.access_token ?? '';
@@ -22,6 +23,7 @@ export function ApprovalRequestCard({ approvalId, userId }: { approvalId: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const prompt = usePinPrompt();
+  const trust = usePhoneTrust();
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +51,7 @@ export function ApprovalRequestCard({ approvalId, userId }: { approvalId: string
     setBusy(true);
     setError('');
     try {
+      if (approve && !await trust.guard('warn', 'approving this password change')) return;
       const t = await token();
       const pinKey = approve ? await prompt.ask(t) : undefined;
       await decideApproval(t, userId, approvalId, approve, pinKey);
@@ -97,6 +100,7 @@ export function ApprovalRequestCard({ approvalId, userId }: { approvalId: string
       ) : null}
       {error && <p className="text-xs text-red-600">{error}</p>}
       {prompt.element}
+      {trust.element}
     </div>
   );
 }

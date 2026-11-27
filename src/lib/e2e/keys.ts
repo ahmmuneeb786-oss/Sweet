@@ -243,7 +243,10 @@ export function epochNeeded(
   const b = [...new Set(current.members)].sort().join(',');
   if (a !== b) return 'member';
   const life = opts.protective ? PROTECTIVE_EPOCH_LIFETIME_MS : EPOCH_LIFETIME_MS;
-  if (now - current.createdAt >= life) return opts.protective ? 'protective' : 'time';
+  // Protective (rooted phone) keys are saved as plain `time` too: the reason is
+  // visible to the server and the other members, and must not reveal a rooted
+  // phone (owner, Q-3e-d-4). `protective` stays a valid reason for old rows only.
+  if (now - current.createdAt >= life) return 'time';
   if (opts.chainUsedUp) return 'time';
   return null;
 }

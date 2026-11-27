@@ -242,7 +242,7 @@ export async function forgetThisDevice(accessToken: string, deviceId: string) {
 export type RecoveryStart =
   | { status: 'approval'; pending: PendingStart }
   | { status: 'wait'; recoveryId: string; recoverySecret: string; readyAt: string; candyLockKey: Uint8Array }
-  | { status: 'invalid' | 'locked' };
+  | { status: 'invalid' | 'locked' | 'attest_required' };
 
 /**
  * Starts recovery with the Candy Key (+ the password, unless it was forgotten).
@@ -254,6 +254,8 @@ export async function startRecovery(o: {
   password?: string;
   lost: boolean;
   deviceKind: 'phone' | 'computer';
+  /** 3e-d-2: a phone sends a one-time pass from the chip check (attest.ts) */
+  attestPass?: string;
 }): Promise<RecoveryStart> {
   await initCrypto();
   const { candyKeys } = await import('./candyKey');
@@ -274,6 +276,7 @@ export async function startRecovery(o: {
       forgot: !o.password,
       lost: o.lost,
       deviceKind: o.deviceKind,
+      attestPass: o.attestPass,
     });
     if (r.status === 'approval' && r.pendingId && r.pendingSecret && r.identityHybridPub && r.expiresAt) {
       wipe(ck.lockKey);
@@ -283,7 +286,7 @@ export async function startRecovery(o: {
       return { status: 'wait', recoveryId: r.recoveryId, recoverySecret: r.recoverySecret, readyAt: r.readyAt, candyLockKey: ck.lockKey };
     }
     wipe(ck.lockKey);
-    return { status: r.status === 'locked' ? 'locked' : 'invalid' };
+    return { status: r.status === 'locked' ? 'locked' : r.status === 'attest_required' ? 'attest_required' : 'invalid' };
   } finally {
     wipe(ck.loginKey);
     if (loginKey) wipe(loginKey);

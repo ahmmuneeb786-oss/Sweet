@@ -547,6 +547,80 @@ with Candy Match reads old messages.
 - **Q-3e-d-1** Where does the "Rooted device" switch live: in the Sweet ID security section (suggested, under Shared
   phone protection) or as its own row in Settings?
   ---- (owner 2026-11-22) a: in the Sweet ID security section, under Shared phone protection.
+
+**Found while checking the code (session 7, 2026-11-24):**
+- Protective mode is never switched on today: `lockWithNextStep` calls `sendStateFor` without `{ protective }` → needs one shared flag.
+- **Privacy leak:** an epoch saved with reason `protective` tells the server (and the other member's phone) that this phone is rooted.
+- The ~30 s send-chain wipe timer doesn't exist yet.
+- Screen-off wipe relies on `visibilitychange` (App.tsx): must be confirmed on the Redmi.
+- Sweet's own debug build is "debuggable": check the SYSTEM (`ro.debuggable`), never Sweet's own flag. USB debugging / Developer options are NOT flagged.
+- Magisk hides/renames itself; Android 11+ limits package lookups → a `<queries>` list of known names, no QUERY_ALL_PACKAGES.
+- Frida port check = local only (127.0.0.1), nothing leaves the phone.
+- Findings + switch stored on the device only (offline first; the server never learns the phone is rooted). Checks on open AND on resume.
+- Unactivated accounts: no keys → protective mode does nothing; warning still shows. Test → OPEN_PROBLEMS #18.
+
+**Owner's answers (2026-11-24): yes to all suggestions.**
+- Q-3e-d-2 ---- hourly keys apply to everything locked (messages, reactions, read markers).
+- Q-3e-d-3 ---- the switch remembers which findings it was turned on for; a NEW kind of finding brings the warning back.
+- Q-3e-d-4 ---- hourly keys use the normal `time` reason (never `protective`), so the server can't tell the phone is rooted. No migration needed (server allows `time` after 55 min).
+
+**Round 2 (2026-11-24): owner asked about involving Google for important things.** Three layers were explained:
+Layer 1 = Sweet's own checks; Layer 2 = **hardware key attestation** (the phone's chip signs: bootloader locked?, verified
+boot, patch level, and the signing-key fingerprint of the app that asked = proves it's the real Sweet; checked by `sweet-id`
+offline against Google's public root certificate, the phone never contacts Google); Layer 3 = Google Play Integrity.
+Risk levels: 🟢 clean, 🟡 suspicious (Layer 1 only), 🔴 proven (Layer 2: unlocked/modified system or not genuine Sweet).
+- R-1 ---- **Layers 1 + 2. No Google Play Integrity** (no third party stands).
+- R-2 (what happens on a 🔴 phone for important actions) ---- threats explained (session 7): Candy Key shown/typed and the ARK made
+  in memory can be copied by spyware; an extra PIN does NOT help against spyware (it's copied too); a reset made on an infected phone
+  is useless. **Owner (2026-11-26): block the actions on a 🔴 device.** Blocked there: viewing the Candy Key, making a new Candy Key,
+  recovery, Reset my keys (3e-e). Screen says to do it on another phone or after making this phone safe. **Activation** is the only
+  exception when it's the user's ONLY phone (otherwise they'd be locked out forever): allowed with a clear warning that the Candy
+  Key may be exposed and should be replaced from a safe phone later. Approving a device and changing the password: allowed with a warning.
+- **Google on the server only (owner 2026-11-26): OK, but storage must not grow.** `sweet-id` downloads Google's PUBLIC revoked
+  chip-key list (`android.googleapis.com/attestation/status`, no user data, the phone never takes part) **only when an attestation
+  is being checked** (important actions = rare) and keeps it in the function's memory while warm. **Nothing is stored in the
+  database** (zero storage, zero Disk IO, see #22). If Google can't be reached, the chain is still checked; the revocation part is
+  skipped for that check (never blocks the user because of Google).
+- **Split (owner 2026-11-26):** **3e-d-1** = Layer 1 own checks (`SweetIntegrityPlugin.java`), warning screen, "Rooted device"
+  switch, protective mode (hourly `time` keys, 10 s key cache, 30 s chain wipe, screen-off wipe); no server change.
+  **3e-d-2** = Layer 2 hardware attestation (Java: attested key with a server challenge; `sweet-id`: chain check against Google's
+  root certificates + revocation list + Sweet's signing-key fingerprint, 🔴 rules for the actions above, test-only setting for the
+  owner's account to fake 🔴, removed after testing). 3e-d-1 first, tested, then 3e-d-2.
+- **Signing key (found 2026-11-26):** the app has no release signing key; builds are signed with this PC's debug key. Layer 2 checks
+  the app's signing-key fingerprint, so the owner makes a release key (OPEN_PROBLEMS #26) **before the 3e-d-2 test**.
+  Owner made it on 2026-11-26 (kept outside the project; wiring into the build happens in 3e-d-2).
+
+**3e-d-1 built 2026-11-26 (session 7), not tested yet:** `SweetIntegrityPlugin.java` (kinds: su, root_app, hooking, debugger,
+test_keys, debuggable_system, bootloader_unlocked; background thread; Frida port = 127.0.0.1 only; `<queries>` list in the manifest);
+`src/lib/native/integrityRules.ts` (pure, 6 tests) + `integrity.ts` (saved result applied at start = offline first; check on open and
+on resume, at most every 5 s; switch per phone, never sent to the server; test switch `sweet.dev.fakeRoot`); `e2e/protective.ts`
+(flag); `messages.ts` (hourly keys while locking anything, saved as `time`; 10 s key cache with a wipe timer; send chain wiped 30 s
+after its last use; turning protective on drops current chains/keys at once); `keyring.ts` (bundles 10 s + timer); `keys.ts`
+`epochNeeded` returns `time` in protective mode; `App.tsx` (native `pause` also wipes keys = screen off; `resume` re-checks);
+`RootedDeviceWarning.tsx` (every open until the switch covers everything; "something new" title for new kinds); "Rooted device"
+row in `SecuritySection.tsx` (only when something is found; turning on asks for confirmation). No server change.
+
+**3e-d-2 built 2026-11-26 (session 7), not deployed / tested yet:**
+- Server `sweet-id/attestation.ts` (pure, no libraries, +10 tests): own DER/X.509 reader; every certificate must be signed by the next;
+  the last one's key must be one of Google's 2 pinned root keys (RSA-4096 + ECDSA P-384 "Key Attestation CA1"); the key description
+  must be on the first certificate only. 🔴 = (chip-level statement) bootloader unlocked / boot state not verified / package or signing
+  digest not Sweet's / a revoked serial anywhere in the chain. 🟡 = no chain, broken chain, unknown root, software-only, stale challenge.
+- `sweet-id` actions `attest-challenge` (signed in or not, 40 per 10 min per network) and `attest-verify` → `{level, reasons, passId?}`.
+  The pass is a single-use `sweet_challenges` row (purpose `attest-pass`, 2 min); nothing about the verdict is stored.
+  `candy-key-replace` (when the calling session is a phone) and `recover-start` (deviceKind phone) refuse without a pass.
+  Revoked list fetched on demand (3 s timeout, 6 h in memory, never stored; unreachable = skipped). Secrets: `SWEET_APP_CERT_SHA256`,
+  test-only `SWEET_ATTEST_TEST_RED`. No migration.
+- Java `SweetIntegrityPlugin.attest` (throw-away EC key with the challenge, chain returned, key deleted).
+- App: `src/lib/sweetId/attest.ts`, `components/sweetId/PhoneTrust.tsx` (checking note + block / warning sheets).
+  **Block** (before anything is shown or typed): Make a new Candy Key, recovery on a phone (on opening the screen), change password
+  "with my Candy Key". **Warn:** activation (Candy Key shown; advice to replace it from a safe phone later), approving a new device,
+  approving a password change, change password by approval. Website/PC: no check (no chip).
+- `android/app/build.gradle`: signs debug + release with the release key when `android/keystore.properties` exists (DEV_SETUP).
+- Reset my keys (3e-e) must use the same **block** when it's built.
+- R-3 (lock the local cache with the chip key on rooted phones) ---- **not now**, stays plain text → OPEN_PROBLEMS #24.
+- R-4 (block screenshots on rooted phones now) ---- **not now**, done once with the whole-app screenshot blocking → OPEN_PROBLEMS #25.
+- Strengthened protective mode kept: key cache 10 s (instead of 60 s) on rooted phones, chain wiped ~30 s after the last send, keys wiped on background + screen off.
+- Layer 2 results are used for the decision only and **not stored** on the server.
 **Test:** on a normal phone nothing shows; a dev switch fakes a finding → warning on every open, the switch appears,
 turning it on stops the warning; `chat_key_epochs` shows `protective` keys at most hourly while sending, none when idle.
 
@@ -587,6 +661,12 @@ afterwards; what was already taken can't be undone.
   or hand them the new master key automatically?
 - **Q-3e-e-3** Offer the reset after "Someone is recovering your account" alerts or a "device removed" event?
   (suggested: show it as a recommended action, never automatic)
+**Owner's answers (2026-11-27):** Q-3e-e-1 ---- **a** (the reset makes a NEW Candy Key). Q-3e-e-2 ---- **a** (log out every other
+device; they re-join with Candy Match approved from the phone that did the reset — a PC can't approve). Q-3e-e-3 ---- **a** (a
+"Reset my keys" button as a recommended action in the recovery alert / device-removed notices; never automatic).
+Also decided earlier: blocked on a 🔴 phone (3e-d-2, R-2). Owner's worry: "if a thief tries to reset the keys, how can it be blocked?"
+→ Q-3e-e-4 asked (require the current password too).
+
 **Test:** reset on phone 1 → the PC is logged out; re-join the PC with Candy Match → old and new messages readable on
 both; the contact sees "keys changed" and Candy Check shows a new code; a second reset within 72 h is refused with the
 time left; dashboard: new generation row, old device keys revoked.

@@ -177,3 +177,43 @@ Your keys are all younger than 7 days, so use the **test switch** on the PC site
 6. Remove the test switch afterwards (delete the `sweet.dev.packAgeDays` key).
 7. (Later) A new device joined with Candy Match reads old messages.
 (Unactivated-account part: OPEN_PROBLEMS #18: no packing runs for an unactivated account — it has no keys.)
+
+### Encrypted chats: 3e-d-1 (rooted / modified phone: own checks, warning, switch, protective mode): ✅ items 1–5, 7, 8 passed 2026-11-26 (owner); item 6 (hourly `time` keys) → OPEN_PROBLEMS #27
+No server change. The **test switch** fakes findings: Local Storage key `sweet.dev.fakeRoot` = `su` (or a comma list: `su,hooking`).
+On the PC site: F12 → Application → Local Storage. On the phone: plug it in, open `chrome://inspect` on the PC → Sweet → Inspect →
+Application → Local Storage. Remove the key after testing.
+1. **Real check on the Redmi (no switch):** nothing shows, and Settings → Account → Sweet ID security has NO "Rooted device" row.
+   (If a warning appears, tell me exactly what it lists: it may be a false alarm to look at.)
+2. **Fake a finding** (`su`) → reload / reopen the app → the warning "This phone looks rooted or modified" lists "Root access (su)" with
+   the explanation. "Remind me next time" closes it; reopen the app → it's back.
+3. Settings → Account → Sweet ID security: a **"Rooted device"** row (red shield) with the switch OFF and "Found: Root access (su)".
+   Tap → confirm sheet → "I understand, turn on" → switch ON, text "On: no warning. Protective mode stays on…". Reopen the app → no warning.
+   (The warning's own button "I understand, turn on 'Rooted device'" does the same.) Turning it OFF → the warning is back on the next open.
+4. **New kind:** switch ON, then change the fake to `su,hooking` → reopen → "Sweet found something new on this phone" listing ONLY the
+   hooking tool. The row says "Something new was found (A hooking tool)…".
+5. **Clean again:** delete the fake key → reopen → no warning, the row is gone. Put `su` back → the warning returns (the switch was forgotten).
+6. **Protective keys** (fake on, in one encrypted chat): send a message. Dashboard → `chat_key_epochs` for that chat: a NEW row is
+   added only when the newest key is ≥ 1 hour old and you send; its reason is **`time`** (never `protective`). Don't send for a while →
+   no new rows (idle hours cost nothing). The other person sees nothing different.
+7. **Still works after wipes:** with the fake on, send, wait ~40 s, send again; turn the screen off and on, send again; read old messages
+   (scroll up). Everything opens normally (keys reopen silently in a few ms).
+8. On the PC site with no fake: nothing changes (checks exist only in the phone app).
+(Unactivated-account part: OPEN_PROBLEMS #18.)
+
+### Encrypted chats: 3e-d-2 (hardware chip check: block Candy Key actions on a 🔴 phone): ✅ items 1–4, 6, 7 passed 2026-11-27 (after 2 fixes, see SESSION_LOG session 8); item 5 → OPEN_PROBLEMS #28
+Before: `sweet-id` deployed; the phone runs a build signed with the release key (DEV_SETUP "Release signing key"), and the
+secret `SWEET_APP_CERT_SHA256` is set. The test switch is the secret `SWEET_ATTEST_TEST_RED` (your user id, or `all`): it makes the
+server treat the phone as 🔴. **Remove it after testing.**
+1. **Normal (no test switch):** Settings → Account → Sweet ID security → Make a new Candy Key → a short "Checking this phone's security
+   chip…" → the words show as before. Cancel (don't save) unless you want new words.
+2. **Test switch ON** (secret = your user id, redeploy not needed for secrets): Make a new Candy Key → **"Not on this phone"** sheet with
+   "test mode…" in the reasons → OK → the flow closes. No words were shown.
+3. Change password → choose "With my Candy Key" → same block sheet; the choice is not selected. Choosing "approval" works, and on
+   Continue a **warning** sheet ("This phone may not be safe") offers Cancel / Continue anyway.
+4. Approving a new device (Candy Match card) and approving a password change: the warning sheet first; Cancel = nothing approved.
+5. (Optional, logged out, secret = `all`) Recover your account on the phone: the block sheet shows BEFORE the form can be filled, then
+   it goes back to login.
+6. **Test switch OFF** again (delete the secret): everything works normally. Dashboard → `sweet_challenges`: no rows pile up (passes are
+   single-use and cleaned up).
+7. PC website: none of this appears (no chip there).
+(Unactivated-account part: OPEN_PROBLEMS #18. Activation shows a WARNING, never a block — needs a fresh account to see.)

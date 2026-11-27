@@ -80,7 +80,7 @@ export async function removePin(accessToken: string, userId: string, pinKey: str
 // ---- New Candy Key ---------------------------------------------------------------
 
 /** Locks the account's master key with NEW words. The old words stop working. */
-export async function replaceCandyKey(accessToken: string, userId: string, words: string[], pinKey?: string) {
+export async function replaceCandyKey(accessToken: string, userId: string, words: string[], pinKey?: string, attestPass?: string) {
   await initCrypto();
   const ark = await loadArkFromDevice(userId);
   if (!ark) throw new Error('This phone doesn’t have your account key.');
@@ -95,6 +95,7 @@ export async function replaceCandyKey(accessToken: string, userId: string, words
     return await call<{ replaced: boolean }>('candy-key-replace', {
       ...signed,
       pinKey,
+      attestPass, // 3e-d-2: this phone passed the chip check a moment ago
       candyKeyParams: toBase64Url(encodeArgon2Params(params)),
       candyKeyLock: toBase64Url(lock),
       candyKeyVerifier: toBase64Url(ck.loginKey),

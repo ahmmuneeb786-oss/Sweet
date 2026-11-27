@@ -1,6 +1,6 @@
 # Encryption + Sweet ID: progress
 
-Last updated: 2026-11-22 (end of session 6: 3d done; 3e-a, 3e-b, 3e-c built; next 3e-d). **Read this whole file first** when picking the work up again.
+Last updated: 2026-11-26 (session 7: 3e-d fully planned and split into 3e-d-1 / 3e-d-2; next: build 3e-d-1). **Read this whole file first** when picking the work up again.
 
 ## How to read these files (so nothing gets misunderstood)
 - **This file is the source of truth.** If any other file disagrees with it, this file wins.
@@ -65,7 +65,7 @@ Phase 2 detail: 2a chip plugin + Argon2 worker ✅ · 2b `sweet-id` server ✅ �
 | 3c-c | GIF link inside the lock | ✅ tested 2026-11-21 |
 | 3c-d | Messages sent before activation get encrypted at activation | 🧪 built 2026-11-21, **not tested yet** (TESTING.md 3c-d) |
 | 3d | Encrypted ticks: one locked "read up to here" marker per person per chat (`chat_receipts`); no "delivered" state; offline sends show "Saved"; unread badges counted on the phone; `delivery_status` + `status` dropped | ✅ tested 2026-11-22 (after 2 fixes: tick flash, official-chat badge). Pending tests #17 (two devices), #18 (unactivated) |
-| **3e** | **Protection** (3e-a ✅ mostly, Refresh test → #21; 3e-b built, test pending, warning-bar test waits for 3e-e; 3e-c built, migration 12 pasted, test → #23; **3e-d next**; 3e-e later, owner): Candy Check screen + key-change warnings; Refresh keys (1 h cooldown) and Reset my keys (72 h cooldown) buttons with "last used" times; rooted/modified phone handling (own checks only, protective mode); key archive packing; 🔒 "end-to-end encrypted" explanation screen | ⏳ (needs a plan + "go") |
+| **3e** | **Protection** (3e-a ✅ mostly, Refresh test → #21; 3e-b built, test pending, warning-bar test waits for 3e-e; 3e-c built, migration 12 pasted, test → #23; **3e-d-1 ✅ tested 2026-11-26 (hourly-key check → #27); 3e-d-2 ✅ tested 2026-11-27 (recovery block test → #28)**; 3e-e later, owner): Candy Check screen + key-change warnings; Refresh keys (1 h cooldown) and Reset my keys (72 h cooldown) buttons with "last used" times; rooted/modified phone handling (own checks only, protective mode); key archive packing; 🔒 "end-to-end encrypted" explanation screen | ⏳ (needs a plan + "go") |
 **Detailed plans for every remaining step (3d, 3e-a to 3e-e, 3f) with decided points, open questions (Q-…), files and tests: PHASE3_PLAN.md section 15.** Order: 3d → 3e-a → 3e-b → 3e-c → 3e-d → 3e-e → 3f.
 Already done early (planned for 3e): keys are wiped from memory when the app goes to the background and on log out.
 Not in Phase 3: **forwarding** (owner moved it to the pending list, #11).
@@ -171,18 +171,32 @@ Secret: `SWEET_ID_PEPPER`. The owner keeps a private backup. **Never change it**
   - `reactionCodec.ts` + `reactions.ts`: encrypted reactions (one locked row per person per chat, version check, offline queue)
   - `relockOld.ts`: 3c-d, encrypt an account's pre-activation messages
   - `receiptCodec.ts` + `receipts.ts`: encrypted read markers / ticks (3d): local marker, 3 s write limit, offline queue, live
+  - `protective.ts` (protective mode flag + timers, 3e-d-1; switched by `src/lib/native/integrity.ts` + `integrityRules.ts`,
+    native `SweetIntegrityPlugin.java`; UI `RootedDeviceWarning.tsx` + the "Rooted device" row in `SecuritySection.tsx`)
   - `refresh.ts` (Refresh keys, 3e-a), `candyCheck.ts` + `contactSecurity.ts` (Candy Check + key-change warning, 3e-b), `keyBundle.ts` + `keyArchive.ts` (key archive packing, 3e-c)
 - Wired into: `ChatWindow.tsx`, `ChatList.tsx`, `Message.tsx`, `ChatMenu.tsx`, `hooks/useMessageSync.ts`,
   `hooks/useOfflineSync.ts` (outbox: messages, reactions, deletes), `App.tsx` (wipe keys on background),
   `AuthContext.tsx` (wipe on log out; offline profile fallback), `ActivationReminder.tsx` (3c-d)
 - `supabase/functions/sweet-id/` (`index.ts`, `logic.ts`, `logic.test.ts`), `supabase/functions/send-sweet-push/`
-- Tests: `npm test` (139 pass on 2026-11-22).
+- Tests: `npm test` (155 pass on 2026-11-26).
 - Removed in 2f: the 🧪 test panel (CryptoLab, `VITE_SWEET_DEVTOOLS`) and `UsernameSetup.tsx`.
 
 ## Next steps (in order)
-1. **3e-d** (rooted / modified phone detection + protective mode): plan in PHASE3_PLAN §15.5; owner already answered Q-3e-d-1 (switch in the
-   Sweet ID security section) and said "go" for 3e-a…3e-d. Needs a small native Android plugin (`SweetIntegrityPlugin.java`, no network).
-   Follow the offline-first rule (cache the findings) and put its unactivated test in OPEN_PROBLEMS #18.
+1. **3e-d** (rooted / modified phone detection + protective mode): **all decisions in PHASE3_PLAN §15.5** (session 7, 2026-11-24/26):
+   Layers 1 + 2 (own checks + hardware key attestation), **no Play Integrity**; 🔴 proven phones are blocked from Candy Key / recovery /
+   Reset my keys; hourly keys saved as `time`; Google's public revocation list fetched by the server only, nothing stored.
+   **Split:** 3e-d-1 (own checks, warning, switch, protective mode) → test → 3e-d-2 (attestation; needs the release signing key, #26).
+   **3e-d-1 ✅ tested 2026-11-26** (all but the hourly-key dashboard check, #27). Owner has made the release key (kept outside the project).
+   **3e-d-2 built 2026-11-26** (PHASE3_PLAN §15.5). Done: `android/keystore.properties` (owner), APK signed "CN=Sweet"
+   (SHA-256 `50f00c401045eb832b639ce063ff67658a74f1e25c77c043bc691a8b4f075f3c`), Redmi reinstalled with it. Real Redmi chain = green (test fixture).
+   **Where we stopped (end of session 7, 2026-11-26) — resume here, in order:**
+   a) owner runs the updated `supabase/scripts/wipe_test_data.sql` (full test wipe, his choice: Candy Keys of old test accounts unknown)
+      + empties the storage buckets + PC site signs out / clear site data;
+   b) owner deploys `sweet-id` and sets secret `SWEET_APP_CERT_SHA256` (value above);
+   c) new account: sign up + activate on the Redmi (write the Candy Key down with the username), then link the PC from the Redmi;
+   d) TESTING.md 3e-d-2 (test switch = secret `SWEET_ATTEST_TEST_RED`, remove after).
+   Lesson: a PC can NOT approve a new sign-in (needs a phone fingerprint) — never promise "re-join from the PC".
+   Unactivated test → OPEN_PROBLEMS #18. Pending from it: #24 (local cache plain on rooted phones), #25 (screenshots), #26 (signing key).
 2. Owner tests waiting: **3e-b** (TESTING.md 3e-b items 1–4), **3e-c** (#23), **Refresh keys** (#21), **3c-d** + every unactivated test (#18), two-device ticks (#17).
 3. **3e-e** (Reset my keys) later, owner's choice; its questions Q-3e-e-1..3 are still open. Then the 3e-b warning-bar test (item 5), then **3f** (finish Phase 3).
 4. Worth doing soon: **#22** (Disk IO warning: ChatList downloads every message), **#16** (phone app doesn't detect offline; also breaks #21 item 5), **#19** (offline-first for older screens).

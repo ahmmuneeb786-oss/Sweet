@@ -16,6 +16,7 @@ import { generateCandyKey } from '../../lib/sweetId/candyKey';
 import { createAccountKeys, saveArkOnDevice, verifyArk } from '../../lib/sweetId/accountKeys';
 import { wipe } from '../../lib/crypto';
 import { CandyKeySteps } from './CandyKeySteps';
+import { usePhoneTrust } from './PhoneTrust';
 
 type Mode = 'biometric' | 'candy_key' | 'screen_lock';
 type Step = 'intro' | 'phone' | 'phone-help' | 'words' | 'saving' | 'done';
@@ -59,6 +60,7 @@ export function ActivationFlow({ userId, username, daysLeft, onDone, onClose }: 
 
   // Never keep the words around after this screen goes away.
   useEffect(() => () => setWords([]), []);
+  const trust = usePhoneTrust();
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -73,6 +75,11 @@ export function ActivationFlow({ userId, username, daysLeft, onDone, onClose }: 
   }
 
   async function startWords(nextMode: Mode) {
+    // 3e-d-2: activation happens on your first (only) phone, so it is never
+    // blocked (that would lock you out); a 🔴 phone gets a clear warning.
+    if (!await trust.guard('warn', 'activating your account here', {
+      note: 'Your Candy Key will be shown on this phone and could be copied. You can still activate; afterwards, make a new Candy Key from a safe phone as soon as you can.',
+    })) return;
     setMode(nextMode);
     setWords(await generateCandyKey());
     setStep('words');
@@ -236,6 +243,7 @@ export function ActivationFlow({ userId, username, daysLeft, onDone, onClose }: 
           {error && <p className="text-sm text-red-600 text-center">{error}</p>}
         </div>
       </div>
+      {trust.element}
     </div>
   );
 }

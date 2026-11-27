@@ -10,6 +10,7 @@ import { deviceRecordForUser } from '../../lib/sweetId/device';
 import { changePasswordWithCandyKey, getApproval, passwordInfo, requestPasswordChange } from '../../lib/sweetId/security';
 import { thisDeviceName } from '../../lib/sweetId/candyMatch';
 import { CandyKeyInput } from './CandyKeyInput';
+import { usePhoneTrust } from './PhoneTrust';
 
 function strength(p: string): 'weak' | 'medium' | 'strong' {
   const score = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((r) => r.test(p)).length + (p.length >= 8 ? 1 : 0);
@@ -26,6 +27,12 @@ export function ChangePasswordSheet({ userId, onClose }: { userId: string; onClo
   const [again, setAgain] = useState('');
   const [show, setShow] = useState(false);
   const [method, setMethod] = useState<'candy' | 'approve' | null>(null);
+  const trust = usePhoneTrust();
+  // 3e-d-2: the Candy Key would be typed here, so a 🔴 phone may not pick that way.
+  async function pickCandy() {
+    if (method === 'candy') return;
+    if (await trust.guard('block', 'changing your password with your Candy Key')) setMethod('candy');
+  }
   const [candyText, setCandyText] = useState('');
   const [words, setWords] = useState<string[] | null>(null);
   const [otherPhones, setOtherPhones] = useState<number | null>(null);
@@ -102,6 +109,7 @@ export function ChangePasswordSheet({ userId, onClose }: { userId: string; onClo
         await changePasswordWithCandyKey(t, { current, words, next });
         setDone('changed');
       } else {
+        if (!await trust.guard('warn', 'changing your password')) return;
         const r = await requestPasswordChange(t, userId, { current, next, deviceName: thisDeviceName() });
         setWaiting(r.approvalId);
       }
@@ -165,7 +173,7 @@ export function ChangePasswordSheet({ userId, onClose }: { userId: string; onClo
             </div>
 
             <p className="text-sm font-medium text-th-ink-soft">Confirm it’s you with:</p>
-            <button type="button" className={choice(method === 'candy')} onClick={() => setMethod('candy')}>
+            <button type="button" className={choice(method === 'candy')} onClick={pickCandy}>
               <span className="block font-semibold text-sm">My Candy Key</span>
               <span className="block text-xs text-th-ink-soft">Type your 12 words. The change happens right away.</span>
             </button>
@@ -189,6 +197,7 @@ export function ChangePasswordSheet({ userId, onClose }: { userId: string; onClo
           </>
         )}
       </div>
+      {trust.element}
     </div>
   );
 }

@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
         // Local plugins must be registered before the bridge starts.
         registerPlugin(SweetChromePlugin.class);
         registerPlugin(SweetBiometricPlugin.class);
+        registerPlugin(SweetIntegrityPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Transparent system bars on every Android version (15+ forces this

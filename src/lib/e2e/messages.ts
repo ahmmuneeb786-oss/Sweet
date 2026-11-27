@@ -12,6 +12,7 @@ import { fromBase64Url, initCrypto, toBase64Url, wipe } from '../crypto';
 import { CHAIN_LIMIT, SendChain, chainMessageKey, chainStart, chainStep, epochNeeded, messageKeyAt } from './keys';
 import { E2eError, createEpoch, deviceSigningKey, latestEpoch, onWipeKeys, openEpochKey, publicKeys, trackChain, type PublicKeys } from './keyring';
 import { lockMessage, signMessage, unlockMessage, verifyMessage, type MessagePayload } from './codec';
+import { PROTECTIVE_CHAIN_IDLE_MS, keyTtl, onProtectiveChange, protectiveMode } from './protective';
 
 export const OFFICIAL_CHAT_PREFIX = 'sweet-official-';
 
@@ -141,12 +142,24 @@ const EPOCH_KEY_TTL = 60_000;
 
 function sweepEpochKeys(): void {
   const now = Date.now();
+  const ttl = keyTtl(EPOCH_KEY_TTL); // 10 s in protective mode (rooted phone)
   for (const [k, v] of epochKeys) {
-    if (now - v.at > EPOCH_KEY_TTL) {
+    if (now - v.at > ttl) {
       wipe(v.key);
       epochKeys.delete(k);
     }
   }
+}
+
+// Protective mode: don't wait for the next use to wipe; a timer does it.
+let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleProtectiveSweep(): void {
+  if (!protectiveMode() || sweepTimer) return;
+  sweepTimer = setTimeout(() => {
+    sweepTimer = null;
+    sweepEpochKeys();
+    if (epochKeys.size) scheduleProtectiveSweep();
+  }, keyTtl(EPOCH_KEY_TTL) + 100);
 }
 
 /** The chat key (do NOT wipe it: the cache owns it). */
@@ -157,6 +170,7 @@ async function epochKey(me: string, chatId: string, epoch: number): Promise<Uint
   if (hit) return hit.key;
   const key = await openEpochKey(me, chatId, epoch);
   epochKeys.set(id, { key, at: Date.now() });
+  scheduleProtectiveSweep();
   return key;
 }
 
@@ -177,6 +191,8 @@ onWipeKeys(() => {
   for (const v of epochKeys.values()) wipe(v.key);
   epochKeys.clear();
   sendStates.clear(); // their chains are destroyed by wipeAllKeys itself
+  for (const t of chainTimers.values()) clearTimeout(t);
+  chainTimers.clear();
 });
 
 /** Forget the cached sending key of a chat (members changed, server refused it). */
@@ -185,6 +201,33 @@ export function resetSendState(chatId: string): void {
   sendStates.delete(chatId);
   membersCache.delete(chatId);
 }
+
+// Protective mode: a chat's send chain is wiped ~30 s after its last use. The
+// next send picks it up again from the saved step number (it only goes forward).
+const chainTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function scheduleChainWipe(chatId: string): void {
+  const old = chainTimers.get(chatId);
+  if (old) clearTimeout(old);
+  if (!protectiveMode()) {
+    chainTimers.delete(chatId);
+    return;
+  }
+  chainTimers.set(chatId, setTimeout(() => {
+    chainTimers.delete(chatId);
+    sendStates.get(chatId)?.chain.destroy();
+    sendStates.delete(chatId);
+  }, PROTECTIVE_CHAIN_IDLE_MS));
+}
+
+// Turning protective mode ON: drop the long-lived send chains and 60 s keys at
+// once, so the hourly rule and the short timers apply from now on.
+onProtectiveChange((on) => {
+  if (!on) return;
+  for (const s of sendStates.values()) s.chain.destroy();
+  sendStates.clear();
+  sweepEpochKeys();
+  scheduleProtectiveSweep();
+});
 
 async function sendStateFor(me: string, chatId: string, opts: { protective?: boolean } = {}): Promise<SendState> {
   const members = await chatMembers(chatId);
@@ -256,7 +299,8 @@ export async function lockWithNextStep<T>(
   done: (at: { epoch: number; deviceId: string; n: number; enc: Uint8Array; sig: Uint8Array }) => T,
 ): Promise<T> {
   await initCrypto();
-  const st = await sendStateFor(me, chatId);
+  const st = await sendStateFor(me, chatId, { protective: protectiveMode() });
+  scheduleChainWipe(chatId);
   const { n, key } = st.chain.next();
   // Remember the next index BEFORE anything leaves, so a crash never reuses one.
   try {

@@ -3,6 +3,7 @@
 // shown here is loaded live and decrypted on this phone.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { pinErrorText, usePinPrompt } from './PinPrompt';
+import { usePhoneTrust } from './PhoneTrust';
 import { ShieldCheck, ShieldQuestion, ShieldX, Clock } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { biometricErrorCode, biometricSupported } from '../../lib/native/biometric';
@@ -46,6 +47,7 @@ export function DeviceRequestCard({ requestId, userId }: { requestId: string; us
   const [error, setError] = useState('');
   const [removeId, setRemoveId] = useState<string | null>(null);
   const pin = usePinPrompt();
+  const trust = usePhoneTrust();
   const alive = useRef(true);
 
   const refresh = useCallback(async () => {
@@ -185,6 +187,7 @@ export function DeviceRequestCard({ requestId, userId }: { requestId: string; us
               className={`${btn} bg-gradient-to-r from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine`}
               disabled={busy || (req.slots.full && !removeId)}
               onClick={() => act(async () => {
+                if (!await trust.guard('warn', 'approving a new device')) return;
                 const t = await token();
                 const pinKey = await pin.ask(t);
                 await approveRequest(t, userId, req, req.slots.full ? removeId ?? undefined : undefined, pinKey);
@@ -199,6 +202,7 @@ export function DeviceRequestCard({ requestId, userId }: { requestId: string; us
 
       {error && <p className="text-xs text-red-600">{error}</p>}
       {pin.element}
+      {trust.element}
     </div>
   );
 }

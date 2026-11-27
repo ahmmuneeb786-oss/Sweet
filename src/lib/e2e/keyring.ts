@@ -18,6 +18,7 @@ import {
 } from '../crypto';
 import { equalBytes } from '../crypto/bytes';
 import { openBundle, sealBundle, type BundleEntry } from './keyBundle';
+import { keyTtl, protectiveMode } from './protective';
 import { loadArkFromDevice, openIdentitySecrets } from '../sweetId/accountKeys';
 import { deviceRecordForUser } from '../sweetId/device';
 import { loadSecret, storeSecret } from '../sweetId/secureStore';
@@ -372,7 +373,7 @@ async function keyFromBundle(me: string, chatId: string, epoch: number, commit: 
   for (const b of (data ?? []) as { from_epoch: number; to_epoch: number; sealed: string }[]) {
     const cacheKey = `${me}|${chatId}|${b.from_epoch}|${b.to_epoch}`;
     let cached = openedBundles.get(cacheKey);
-    if (!cached || Date.now() - cached.at > BUNDLE_TTL) {
+    if (!cached || Date.now() - cached.at > keyTtl(BUNDLE_TTL)) {
       forgetBundle(cacheKey);
       const id = await openMyIdentity(me);
       try {
@@ -383,6 +384,14 @@ async function keyFromBundle(me: string, chatId: string, epoch: number, commit: 
         wipeIdentity(id);
       }
       openedBundles.set(cacheKey, cached);
+      // Protective mode (rooted phone): a bundle holds many keys, so it's wiped
+      // by a timer after 10 s instead of waiting for the next use.
+      if (protectiveMode()) {
+        const opened = cached;
+        setTimeout(() => {
+          if (openedBundles.get(cacheKey) === opened) forgetBundle(cacheKey);
+        }, keyTtl(BUNDLE_TTL) + 100);
+      }
     }
     const hit = cached.entries.find((e) => e.epoch === epoch);
     if (hit && equalBytes(keyCommit(chatId, epoch, hit.key), commit)) return hit.key.slice(); // the caller wipes its own copy
