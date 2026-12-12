@@ -20,7 +20,6 @@ interface Chat {
   type: 'direct' | 'group';
   name: string | null;
   avatar_url: string | null;
-  theme: string;
   otherUser?: {
     display_name: string;
     avatar_url: string | null;
@@ -94,7 +93,6 @@ export function LockedChatsPanel({ theme, onClose, onSelectChat }: LockedChatsPa
           type: chat.type,
           name: chat.name || 'Private Chat',
           avatar_url: chat.avatar_url || null,
-          theme: chat.theme,
           otherUser: chat.other_user_id ? {
             display_name: chat.other_user_name || '',
             avatar_url: chat.other_user_avatar || null,
@@ -118,8 +116,7 @@ export function LockedChatsPanel({ theme, onClose, onSelectChat }: LockedChatsPa
               id,
               type,
               name,
-              avatar_url,
-              theme
+              avatar_url
             )
           `)
           .eq('user_id', user.id)
@@ -140,7 +137,6 @@ export function LockedChatsPanel({ theme, onClose, onSelectChat }: LockedChatsPa
               type: chatData.type,
               name: chatData.name,
               avatar_url: chatData.avatar_url,
-              theme: chatData.theme,
             };
 
             // If it's a 1-on-1 private DM chat, pull the other user's identity profile details
@@ -183,7 +179,6 @@ export function LockedChatsPanel({ theme, onClose, onSelectChat }: LockedChatsPa
               type: structuredChat.type,
               name: structuredChat.name || (structuredChat.otherUser?.display_name ?? 'Private Chat'),
               avatar_url: structuredChat.avatar_url || (structuredChat.otherUser?.avatar_url ?? null),
-              theme: structuredChat.theme || 'sweet',
               is_locked: true,
               other_user_id: otherUserId,
               other_user_name: structuredChat.otherUser?.display_name,

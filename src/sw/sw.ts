@@ -47,6 +47,16 @@ registerRoute(
     plugins: [new ExpirationPlugin({ maxEntries: 20 }), new CacheableResponsePlugin({ statuses: [200] })],
   })
 );
+// Sweet's built-in map (Phase 4 A1): each map file is kept once it was used,
+// so maps work offline. Not precached (6.5 MB; most people only ever need a
+// few squares). If the map data is ever rebuilt, rename this cache.
+registerRoute(
+  ({ url }) => url.pathname.startsWith('/map/'),
+  new CacheFirst({
+    cacheName: 'sweet-map-v1',
+    plugins: [new ExpirationPlugin({ maxEntries: 500 }), new CacheableResponsePlugin({ statuses: [200] })],
+  })
+);
 
 // ---- Push ----------------------------------------------------------------
 interface SweetPush {

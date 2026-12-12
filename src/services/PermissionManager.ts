@@ -19,7 +19,8 @@ class PermissionManagerService {
 
     try {
       if (navigator.permissions && navigator.permissions.query) {
-        const name = type === 'microphone' ? 'microphone' : 'camera';
+        // (Location used to be checked as "camera" by mistake: found 2026-11-28, Phase 4 A1.)
+        const name = type === 'microphone' ? 'microphone' : type === 'location' ? 'geolocation' : 'camera';
         const result = await navigator.permissions.query({ name: name as PermissionName });
         return result.state as PermissionStatus;
       }
@@ -71,6 +72,20 @@ class PermissionManagerService {
       } catch (err) {
         return false;
       }
+    }
+
+    if (type === 'location') {
+      // Asking for the position IS the request: the browser / Android shows its
+      // "Allow location?" prompt here. (Before 2026-11-28 this returned false
+      // without asking, so the prompt never appeared.)
+      if (!('geolocation' in navigator)) return false;
+      return new Promise<boolean>((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          () => resolve(true),
+          (err) => resolve(err.code !== 1), // 1 = denied; no signal / too slow still counts as allowed
+          { timeout: 20000, maximumAge: 60000 },
+        );
+      });
     }
 
     return false;

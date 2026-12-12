@@ -15,6 +15,7 @@ import { relockMyOldMessages } from '../../lib/e2e/relockOld';
 import { packOldKeys } from '../../lib/e2e/keyArchive';
 import { usePerformance } from '../../contexts/PerformanceContext';
 import { resetE2eCaches } from '../../lib/e2e/messages';
+import { finishInterruptedReset } from '../../lib/sweetId/keyReset';
 
 /** True only when the auth server itself says this session's account is gone
  * (never on a network problem), so a bad connection can't wipe a device. */
@@ -63,6 +64,8 @@ export function ActivationReminder({ userId, username }: { userId: string; usern
         setStatus(s);
         // 3c-d: messages sent before activation get encrypted (background; stops for good once done).
         if (s.sweetId && s.activated) {
+          // 3e-e: a "Reset my keys" cut short (crash / lost connection) is finished here.
+          void finishInterruptedReset(userId);
           void relockMyOldMessages(userId);
           // 3e-c: pack old key copies into one bundle per chat (idle time, at most once a day).
           void packOldKeys(userId, { minimal: perfLevel === 'minimal' });

@@ -6,7 +6,6 @@ import { ProfileSidebar } from '../components/ProfileSidebar';
 import { FriendList } from '../components/FriendList';
 import { CreateChat } from '../components/CreateChat';
 import { Settings } from '../pages/Settings';
-import { GifItem } from '../App';
 import { StrictLock } from './StrictLock';
 import { PermissionManager } from '../services/PermissionManager';
 import { LockedChatsPanel } from './LockedChatsPanel';
@@ -16,9 +15,6 @@ import { useAppIsSweet } from '../theme/sweetHearts';
 
 
 interface DashboardProps {
-  onOpenGifPanel: () => void;
-  myGifs: GifItem[];
-  setMyGifs: React.Dispatch<React.SetStateAction<GifItem[]>>;
   theme: 'light' | 'dark' | 'sweet';
   setTheme: React.Dispatch<React.SetStateAction<'light' | 'dark' | 'sweet'>>;
   user: any;
@@ -30,7 +26,7 @@ interface DashboardProps {
   profile: any;
 }
 
-export function DesktopDashboard({ theme, setTheme, onOpenGifPanel, myGifs, setMyGifs, user, onSaveFace, savedDescriptor, isFaceRegistered, profile }: DashboardProps) {
+export function DesktopDashboard({ theme, setTheme, user, onSaveFace, savedDescriptor, isFaceRegistered, profile }: DashboardProps) {
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [showProfile, setShowProfile] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
@@ -118,7 +114,7 @@ export function DesktopDashboard({ theme, setTheme, onOpenGifPanel, myGifs, setM
 
       {/* Main chat window */}
       {selectedChatId ? (
-        <ChatWindow chatId={selectedChatId} theme={theme} onOpenGifPanel={onOpenGifPanel} myGifs={myGifs} setMyGifs={setMyGifs} />
+        <ChatWindow chatId={selectedChatId} theme={theme} />
       ) : (
         <div
           className="relative flex-1 flex items-center justify-center bg-th-wallpaper text-th-ink"

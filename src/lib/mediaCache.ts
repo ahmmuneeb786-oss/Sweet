@@ -26,6 +26,8 @@
  */
 
 import { resolveMediaUrl } from './signedMedia';
+import { downloadAndUnlock } from './e2e/mediaFiles';
+import { getMediaRef, isLockedSrc } from './e2e/lockedSrc';
 import { localDB, type LocalMediaEntry } from '../db';
 import { getStoragePrefs, isMeteredConnection } from './storage/prefs';
 
@@ -110,6 +112,7 @@ function scheduleTrim() {
 
 /** The saved copy, or download and save it. Null if neither works (offline + never saved). */
 async function ensureSaved(src: string, source: 'auto' | 'viewed', chatId?: string | null): Promise<Response | null> {
+  if (isLockedSrc(src)) return ensureSavedLocked(src, source, chatId);
   if (!hasCacheStorage()) return null;
   const cache = await caches.open(MEDIA_CACHE_NAME);
   const hit = await cache.match(src);
@@ -126,6 +129,27 @@ async function ensureSaved(src: string, source: 'auto' | 'viewed', chatId?: stri
   await indexSaved(src, blob.size, source, chatId);
   scheduleTrim();
   return new Response(blob);
+}
+
+/** A locked photo (Phase 4 4b): the saved unlocked copy, or download + unlock it once and save that
+ * (owner Q5: the on-device copy is plain). Throws when it can't be opened (offline and never saved,
+ * changed on the server, no key known): the caller shows "unavailable", it never falls back to the web. */
+async function ensureSavedLocked(src: string, source: 'auto' | 'viewed', chatId?: string | null): Promise<Response> {
+  const cache = hasCacheStorage() ? await caches.open(MEDIA_CACHE_NAME) : null;
+  const hit = cache ? await cache.match(src) : undefined;
+  if (hit) {
+    if (source === 'viewed') touch(src);
+    return hit;
+  }
+  const ref = getMediaRef(src);
+  if (!ref) throw new Error('no key for this locked photo');
+  const plain = await downloadAndUnlock(ref, { yieldEvery: 8 });
+  if (cache) {
+    await cache.put(src, new Response(plain, { headers: { 'Content-Type': ref.mime } }));
+    await indexSaved(src, plain.size, source, chatId);
+    scheduleTrim();
+  }
+  return new Response(plain);
 }
 
 /** The object URL for an image if it's already in memory — lets a re-render show it with no flash. */
@@ -158,7 +182,7 @@ export function acquireMediaUrl(src: string, opts: { touch?: boolean } = {}): Pr
     pending = ensureSaved(src, shouldTouch ? 'viewed' : 'auto')
       .then((res) => (res ? res.blob() : null))
       .then((blob) => {
-        if (!blob) return resolveMediaUrl(src);
+        if (!blob) return resolveMediaUrl(src); // (rejects for a locked photo: no web address)
         const entry = objectUrls.get(src) ?? { url: URL.createObjectURL(blob), refs: 0 };
         objectUrls.set(src, entry);
         return entry.url;

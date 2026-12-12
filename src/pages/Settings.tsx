@@ -16,6 +16,7 @@ import { usePerformance, useFps } from '../contexts/PerformanceContext';
 import { StorageTab } from '../components/storage/StorageTab';
 import { ThemeTab } from '../components/theme/ThemeTab';
 import { NotificationsTab } from '../components/notifications/NotificationsTab';
+import { AppDownloadCard } from '../components/appDownload/AppDownloadCard';
 
 // Kept as its own component so only this number re-renders every second,
 // not the whole Settings page.
@@ -485,6 +486,7 @@ export function Settings({ onClose, theme, user, onCloseLockedPanel }: SettingsP
                   </button>
                 );
               })}
+              <AppDownloadCard />
               <button
                 // Sweet ID: choose to keep or remove this device.
                 onClick={() => setShowLogoutSheet(true)}

@@ -25,9 +25,15 @@
       } catch (e) {}
     </script>
 
-    <meta property="og:image" content="https://bolt.new/static/og_default.png" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://bolt.new/static/og_default.png" />
+    <!-- Link preview when the website address is shared. No og:image on purpose:
+         it needs the site's full public address (not known yet), and the old
+         template picture (bolt.new) was wrong. Add Sweet's own picture later
+         (OPEN_PROBLEMS #38). -->
+    <meta name="description" content="Sweet: private chat. Your messages are locked on your phone." />
+    <meta property="og:title" content="Sweet Chat" />
+    <meta property="og:description" content="Sweet: private chat. Your messages are locked on your phone." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
   </head>
   <body>
     <div id="root"></div>

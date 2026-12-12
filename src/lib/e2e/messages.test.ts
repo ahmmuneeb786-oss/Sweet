@@ -36,6 +36,8 @@ vi.mock('./keyring', () => ({
 }));
 
 import { decryptMessages, UNVERIFIED_TEXT } from './messages';
+import { getMediaRef, isLockedSrc, lockedPathOf, clearMediaRefs } from './lockedSrc';
+import type { MediaRef } from './codec';
 
 const CHAT = 'chat-x';
 const ME = '11111111-1111-4111-8111-111111111111';
@@ -51,9 +53,9 @@ beforeAll(async () => {
   state.epochKey = newEpochKey();
 });
 
-function row(id: string, n: number, text: string, extra: Record<string, unknown> = {}, sender = SARA) {
+function row(id: string, n: number, text: string, extra: Record<string, unknown> = {}, sender = SARA, media?: MediaRef) {
   const mk = messageKeyAt(state.epochKey, CHAT, 1, DEV, n);
-  const enc = lockMessage(mk, CHAT, id, { type: 'text', content: text, replyToId: null });
+  const enc = lockMessage(mk, CHAT, id, { type: media ? 'image' : 'text', content: text, replyToId: null, ...(media ? { media } : {}) });
   wipe(mk);
   const sig = signMessage(devSeed, { chatId: CHAT, messageId: id, senderId: sender, deviceId: DEV, epoch: 1, n, enc });
   return {
@@ -102,5 +104,33 @@ describe('decryptMessages', () => {
     expect(out[0].content).toBe('before');
     expect(out[1].e2e).toBe('unverified');
     state.revokedAt = null;
+  });
+});
+
+describe('locked photos (Phase 4 4b)', () => {
+  const ref = (chat: string): MediaRef => ({ path: chat + '/00112233445566778899aabbccddeeff', key: 'A'.repeat(43), size: 1234, mime: 'image/jpeg', width: 10, height: 20 });
+
+  it('a locked photo gets a local id + its reference, and the id is remembered', async () => {
+    clearMediaRefs();
+    const out = await decryptMessages(ME, [row('ph1', 20, '', {}, SARA, ref(CHAT))]);
+    expect(out[0].type).toBe('image');
+    const src = (out[0] as { media_url?: string }).media_url!;
+    expect(isLockedSrc(src)).toBe(true);
+    expect(lockedPathOf(src)).toBe(CHAT + '/00112233445566778899aabbccddeeff');
+    expect((out[0] as { media_ref?: MediaRef }).media_ref).toEqual(ref(CHAT));
+    expect(getMediaRef(src)).toEqual(ref(CHAT));
+  });
+
+  it('a reference into ANOTHER chat folder is ignored (a sender can not show a file from another chat)', async () => {
+    clearMediaRefs();
+    const out = await decryptMessages(ME, [row('ph2', 21, '', {}, SARA, ref('other-chat'))]);
+    expect((out[0] as { media_url?: string }).media_url).toBeUndefined();
+    expect((out[0] as { media_ref?: MediaRef }).media_ref).toBeUndefined();
+    expect(out[0].e2e).toBe('ok');
+  });
+
+  it('a message without media has no media fields', async () => {
+    const out = await decryptMessages(ME, [row('ph3', 22, 'hi')]);
+    expect('media_ref' in out[0]).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 # Phase 3 plan: encrypted messages + reactions
 
-Status (2026-11-22, session 6): **3a, 3b, 3c done and tested (3c-d test pending). 3d built 2026-11-22 (test pending). 3e (protection) NOT built yet → Phase 3 is not finished.** Current status always lives in PROGRESS.md.
+Status (2026-11-27, session 9): **Phase 3 is NOT finished.** Building is closed (3a–3f all built), but tests and open problems remain: the untested parts are on the pending list (OPEN_PROBLEMS #10, #17, #21, #23, #27–#32, #18 unactivated) and migration 14 is not pasted. Phase 3 is finished only when those pass (see 15.7 "Phase 3 is done when"). Current status always lives in PROGRESS.md.
 Date: 2026-11-20. Builds on Phase 1 (crypto core) and Phase 2 (Sweet ID, account keys).
 
 ## ⚠️ READ FIRST: which parts of this file are out of date
@@ -667,6 +667,13 @@ device; they re-join with Candy Match approved from the phone that did the reset
 Also decided earlier: blocked on a 🔴 phone (3e-d-2, R-2). Owner's worry: "if a thief tries to reset the keys, how can it be blocked?"
 → Q-3e-e-4 asked (require the current password too).
 
+Q-3e-e-4 (owner 2026-11-27) ---- **yes**, the reset also needs the current password.
+
+**3e-e-1 built 2026-11-27 (session 8)** (server + key core; screens = 3e-e-2): see SESSION_LOG session 8 and FORMATS "Reset my keys".
+Design details settled while building: the resetting phone gets a NEW device id (its old device key is revoked like every other one, and a
+fresh key is certified by the new identity); old generations are trusted only through a vouch chain from the current keys; the server's
+clock decides which chat keys are "before the reset"; a pending copy of the new ARK protects against a crash mid-reset.
+
 **Test:** reset on phone 1 → the PC is logged out; re-join the PC with Candy Match → old and new messages readable on
 both; the contact sees "keys changed" and Candy Check shows a new code; a second reset within 72 h is refused with the
 time left; dashboard: new generation row, old device keys revoked.
@@ -677,6 +684,16 @@ time left; dashboard: new generation row, old device keys revoked.
 - Column clean-up (owner's rule): re-check `messages.content`, `reply_to_id`, `file_name`, `status`, `delivery_status`,
   `media_url` (stays until Phase 4) and the Phase 0 list (`profiles.is_online`, `profiles.push_subscription`,
   `chats.theme`, `chats.last_message`) → drop what's unused.
-- Final docs pass: PROGRESS Phase 3 = ✅, FORMATS complete, TESTING results, SESSION_LOG summary, memory.
+- Final docs pass (only once every Phase-3 test has passed): PROGRESS Phase 3 = ✅, FORMATS complete, TESTING results, SESSION_LOG summary, memory.
 - **Phase 3 is done when:** 3d and all of 3e are tested on phone + PC, the pending Phase-3 tests pass (or the owner moves
   them to the pending list), and the docs say so.
+
+**3f answers (session 9, 2026-11-27).** The owner has no phone right now (PC only):
+- 3e-e: "if everything in 3e-e is built then let's move to next step and add the test in pending list" → #29. The other phone tests
+  went to the pending list too (#30 = 3c-d, #31 = 3e-b, plus the existing #10, #17, #21, #23, #27, #28).
+- Columns: "remove the column if nothing use them now" → `profiles.is_online`, `profiles.push_subscription`, `chats.theme`,
+  `chats.last_message` (migration 14). Owner: the heartbeat system (realtime online-status backup) must not be disturbed → checked:
+  `useHeartbeat` only writes `last_seen`, the green dot is realtime presence; neither uses `is_online`. `last_seen` stays.
+- "problem 22 will stay in pending as right now supabase isn't complaining and giving that warning. problem 14 and 15 will also stay
+  in pending for now."
+----

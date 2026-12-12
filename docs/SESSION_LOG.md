@@ -171,3 +171,132 @@ stopped" a–d** (wipe → deploy + secret → new account on the Redmi → TEST
 - deno.json fixed (exact mapping `@noble/curves/nist.js` → `npm:@noble/curves@2.4.0/nist.js`; a folder-style npm mapping can't bundle).
   Redeployed. **3e-d-2 ✅**: Part 2 (fake 🔴) blocks new Candy Key + password-with-Candy-Key, warns on password-by-approval; test switch
   removed, normal again. Recovery block test → OPEN_PROBLEMS #28 (owner).
+- 3e-e answers: 1a (new Candy Key), 2a (other devices signed out + removed; re-join approved from the resetting phone), 3a (reset offered in
+  alerts), Q4 yes (current password too). Owner's worry (thief + Candy Key) answered: Candy Key alone = loud 24-hour recovery that every
+  device can cancel; the 3a reset button cancels it at once.
+- Owner committed the project himself. **3e-e-1 built** (server + key core, no screens yet): migration 13 `20261127120000_e2e_key_reset.sql`
+  (generation columns, `e2e_identity_history`, device-key generation trigger, `e2e_public_keys` + history, `sweet_keys_reset()` all-or-nothing);
+  `sweet-id` actions `keys-reset-info` / `keys-reset` (phone session, chip pass, password, fingerprint over the exact new keys, PIN, 72 h);
+  `identityGen.ts` (+4 tests: v2 secrets, vouch chain, fake old key refused); accountKeys v2 + `createResetKeys` + pending-ARK safety net;
+  keyring: old generations for copies/bundles, device certs per generation; `epochNeeded` reason `reset` (+tests); `keyReset.ts`
+  (`resetMyKeys`, `finishInterruptedReset` on every open). 160 tests pass.
+- **3e-e-2 built**: `ResetKeysFlow.tsx` (explain → devices that will be signed out → chip check (🔴 blocked) → password → new Candy Key
+  words + retype → PIN → fingerprint → done; wrong password keeps the same words; error texts say "Nothing was changed"), "Reset my keys"
+  row in `SecuritySection.tsx` (last reset + "again in …" from `keys-reset-info`, saved offline; greyed out on PC / during the 72 h),
+  "Reset my keys (recommended)" in the recovery alert (owner 3a). No "device removed" notice exists to put it in (a removed device is
+  signed out). 160 tests pass. Not tested yet (TESTING.md 3e-e).
+- 3e-e first test: (1) the new-Candy-Key page was cut off at the top on the phone (full-screen flows used flex items-center inside a
+  scrolling box) → fixed in 5 screens (ActivationFlow, NewCandyKeyFlow, NewDeviceWaiting, RecoveryWaiting, ResetKeysFlow) with `my-auto`;
+  (2) reset failed "Something went wrong" BEFORE reaching the server (nothing changed): the pending-ARK secure-store name was 48 chars,
+  the store allows 40 → renamed `arkp-<user id without dashes>` (37). The flow now logs the real error code to the console.
+- Phone's internet failing (ERR_NAME_NOT_RESOLVED, realtime TIMED_OUT) made Saved Messages sit on "Sending" until it came back: not a
+  reset bug (live console capture over USB). First reset ✅ on the Redmi; the fresh account had no messages, so the old-messages check needs
+  a second reset (`last_key_reset` cleared by hand in the SQL Editor). Supabase then turned "unhealthy" (likely Disk IO budget, #22).
+  Asked the owner whether to fix #22 now.
+
+**Summary of session 8 (2026-11-27):** 3e-d-2 ✅ after 2 fixes (Deno EC signatures → @noble/curves; a failed check now stops block screens).
+3e-e built (migration 13, `keys-reset`, generations + vouch chain, pending-ARK safety net, Reset screen, 3a button); first reset ✅ after
+2 fixes (secure-store name length; cut-off full-screen layouts in 5 screens). **Resume: PROGRESS "Where we stopped (session 8)".**
+
+## Session 9: 2026-11-27
+- Owner has no phone right now (PC only), so nothing can be tested (a PC can't sign in without a phone approving it). Owner: 3e-e is
+  built → move on; its second-reset test went to OPEN_PROBLEMS **#29**. PROGRESS updated (3e = built, tests pending).
+- 3f plan written for the owner (column clean-up findings: `profiles.push_subscription` and `chats.last_message` unused;
+  `chats.theme` only read in 2 leftover places (replaced by `shared_theme`); `profiles.is_online` still written on every open/close
+  but the green dot comes from realtime presence; `messages.content` / `reply_to_id` / `file_name` still needed by unactivated
+  accounts; `media_url` stays until Phase 4). Waiting for answers + "go".
+- Owner's 3f answers: drop the unused columns (but don't disturb the heartbeat); #22, #14, #15 stay pending. **3f built:**
+  `is_online` removed from AuthContext (now `touchLastSeen`, saves only `last_seen`), ChatWindow, CreateChat, FriendList, types and the
+  `sweet-id` sign-up; `chats.theme` removed from ChatList, ChatWindow (incl. Saved Messages), CreateChat, FriendList (no longer written
+  on chat create), LockedChatsPanel, local DB type and types (it was in ~6 files, not the 2 reads first mentioned). Old migration 3's
+  official-account insert no longer names `is_online`. **Migration 14** `20261127130000_drop_unused_columns.sql` (also drops the old
+  push_subscription trigger). Heartbeat + presence untouched. 160 tests pass, build OK, typecheck only the old #5 error.
+  Not deployed: order = deploy `sweet-id` → install app on the phone → paste migration 14 → TESTING "3f". Pending tests #30 (3c-d) and
+  #31 (3e-b) added. **Phase 3: building closed, NOT finished (tests + open problems remain on the pending list). Next: Phase 4 (plan + "go").**
+- Owner: migration 14 + the 3f test → pending (**#32**). Owner's rule from now on: **whatever can't be tested on the PC goes on the
+  pending list**. Correction: the owner's account IS still logged in on the PC (so PC-only tests are possible; don't log it out).
+- Owner: never write Phase 3 as done while tests/open problems remain → PROGRESS, PHASE3_PLAN, SESSION_LOG and memory now say
+  "building closed, NOT finished". **Phase 4 plan written** (`docs/encryption/PHASE4_PLAN.md`: today's media flow, per-file keys +
+  64 KB pieces, `<chat id>/<random>` storage rule, steps 4a–4f, questions Q4-1…Q4-7). Found: received videos have no player in
+  Message.tsx; "Delete for everyone" never deletes the stored file. Waiting for answers + "go".
+- Owner: Phase 4 starts with fixing media messages (location has no proper map; the app turns a link into a map) and removing every
+  third party that gets user data. Whole code searched → PHASE4_PLAN **Part A**: third-party table T1–T8 (Yandex maps, OSM tiles, Google
+  Maps link, Giphy search + pictures, any-website GIF links = IP-tracking trick, Google call servers, bolt.new picture), mistakes M1–M11
+  (location sent as text; any text with "maps" becomes a map card; "Open in Maps" opens any link in the message; silent London
+  fallback; Giphy key inside the app; no video player; files never deleted; unpinned server libraries), solutions + questions Q4-A1…A4.
+  #12 moved into Phase 4 Part A. Waiting for answers + "go".
+- Owner's Part A answers: Q4-A1 = a (built-in map; costs written in PHASE4_PLAN 0.5), Q4-A2 = Sweet's own full-screen map
+  (+ Android "Open in another map app", user's choice), Q4-A3 = a (GIF proxy) + own packs → pending #33, Q4-A4 = b (remove Google
+  call servers) + own call server → pending #34. Waiting for "go" on Part A.
+- Owner: "go" on Part A. **A1 built** (location messages + Sweet's built-in map): Natural Earth 5.1.2 (public domain) packed by
+  `scripts/build-map-data.mjs` into `public/map` (6.5 MB, ~2.5 MB compressed; 467 squares, biggest 135 KB); drawing in a background
+  worker (OffscreenCanvas) with a main-thread fallback for the full map only; card pictures drawn once and kept (Cache Storage);
+  colours from the chat's theme; Leaflet kept (react-leaflet removed), OpenStreetMap tiles gone. Real `location` type, content = geo URI
+  inside the lock (no server change); old Google-link messages shown read-only on an exact match only. Fixed: any text with "maps"
+  became a map card / wasn't editable / was labelled "📍 Location"; "Open in Maps" opened any link; silent London; Yandex picture.
+  New picker (GPS reasons, no default place), full-screen viewer (copy, how far, Android "open in another map app"). Service worker
+  keeps used map files (`sweet-map-v1`). +5 tests (165 pass), build OK. Visual check with a temporary harness (deleted): cards and
+  map at zoom 5 and 10 look right; fixed overlapping city names, heart covering the name, busy region lines.
+  PC test → TESTING "Phase 4 Part A, A1"; phone part → pending #35.
+- Owner looked at A1 on the PC: (1) the location card didn't fit its bubble (pink strip right/bottom, corners didn't match): the card
+  used `w-full` + negative margins, so it shifted left without growing; fixed to a fixed 260 px width, margins matching the bubble's
+  padding (px-4 py-2.5), corners 31 px (bubble 32 px minus border). Checked in a copy of the real bubble (own + theirs). (2) Owner finds
+  the built-in map too plain (district cities only, no streets/cafés). Options given (own map server / downloadable country map /
+  both / keep); owner: **keep it like this for now** (street maps later).
+
+## Session 10: 2026-11-28
+- Owner has the phone again (Redmi 13C, adb id 75EQMVFU5L7LINYT). New app built + installed (A1, 3e-e/3f code, bubble fix). Map files load
+  inside the app (a square in 13 ms), OffscreenCanvas + Worker + geolocation available.
+- Owner: the app never asked for location. Cause (old bug): `PermissionManager.checkPermission('location')` queried **camera**, and
+  `requestPermission('location')` returned false without asking. Fixed (query `geolocation`; asking = requesting the position). `gps.ts`
+  no longer double-asks. Note: Sweet already had Android location permission (granted earlier); Xiaomi blocks `pm revoke` over adb, so
+  the owner removed it by hand to see the first-time prompt → prompt ✅.
+- "Open in another map app" opened Google Maps directly: correct (only one map app installed; Android only shows a list with 2+).
+  Renamed "Open in my map app" + honest wording.
+- Owner: "couldn't find my location". Probed in the app: the phone's **Location switch was off** (`cmd location is-location-enabled` =
+  false; every request timed out after 20 s). Added native `SweetLocationPlugin` (`isEnabled`, `openSettings`; reads no position) +
+  `src/lib/native/location.ts`: picker says "Your phone's Location is turned off" with a **Turn on Location** button and retries by
+  itself when Sweet comes back; "How far is it?" shows the same button. Verified in the app: plugin reports `enabled: false`.
+- Owner: location works on the phone → **A1 ✅** (2026-11-28). #35 closed.
+- Owner deployed `sweet-id` + pasted **migration 14** (2026-11-28). 3f checks: **first message in a new chat stayed "Saved"**, chat list
+  said "No messages yet", the friend never got it; the 2nd message worked. Owner: online dot works "but has deep bugs inside"; doesn't
+  want to keep testing a broken app.
+- Cause (old, not from the column drop): Friends list opened the chat FIRST and made the chat + its members on the server in the
+  background afterwards (2 separate writes, members' error ignored). A first message sent in that gap failed (the app parks any failed
+  send as "Saved"; the outbox only retries on restart, #14). Worse, hidden: the "who's in this chat" answer was remembered 60 s, so a
+  list fetched mid-creation ("only me") could make a chat key the friend can never open.
+  Fixes: `src/lib/directChat.ts` `ensureDirectChat` (chat + both members, idempotent, repairs half-made chats, errors checked); Friends
+  list makes the chat BEFORE opening (spinner on the button, clear error if it can't); New chat screen + ChatWindow (opening a chat the
+  server can't find = repair, not give up) use it too; `messages.ts`: an incomplete member list is never remembered, and no chat key is
+  made unless all members are there (send fails cleanly instead). 165 tests pass.
+
+**Summary of session 10 (2026-11-28):** phone back. App installed 3×; `sweet-id` redeployed + migration 14 pasted. **Phase 4 A1 ✅**
+(after fixes: location permission helper checked the camera, Location-switch-off message + "Turn on Location" (native plugin), card fits
+the bubble). 3f checks found the **new-chat first-message bug** (chat opened before it existed on the server; hidden risk of a chat key
+the friend can't open) → fixed with `ensureDirectChat` + member guards. Newest APK built, NOT installed. Owner tired of finding
+breakage → verify myself first. **Resume: PROGRESS "Where we stopped (end of session 10)".** New pending: #36 (online dot review).
+
+**Session 11 (2026-12-05):** installed the newest app on the Redmi (adb OK). **Phase 4 A2 built (privacy part only, owner's call):** new function `supabase/functions/sweet-gif` (search / trending / fetch; sign-in checked, Giphy key as secret `GIPHY_API_KEY`, https + public-address-only fetch with size/type/time limits, per-user rate limit, search words never stored); app side `src/lib/gifProxy.ts`, `src/components/GifImg.tsx`; `SweetKeyboard.tsx` + `App.tsx` no longer contain the Giphy key or call Giphy. Other GIF problems → pending #37. `tsc` clean; not deployed/tested yet (owner makes the new key).
+**Session 11, later:** owner pasted Giphy's API rules (no caching, rehosting, proxying, URL changes). Result: A2 proxy + Telegram-style copies are not allowed with Giphy; recorded in PHASE4_PLAN 0.5b/0.5c, OPEN_PROBLEMS #37, TESTING. Device picture cache removed. Waiting for the owner: A (own packs / other source) / B (Giphy direct + disclose) / C (no GIFs for now).
+**Session 11, end:** owner chose **C**: Giphy + GIFs removed (privacy never compromised). Deleted sweet-gif/gifProxy/GifImg; removed GIF UI from SweetKeyboard, App, ChatWindow, Desktop/MobileDashboard; Message.tsx shows a placeholder for old GIF messages (never loaded); saved-GIF local storage deleted on start. New rule in PROGRESS Working rules. Found: the earlier "tsc clean" was empty (`tsc -p .` checks nothing); the real check is `npm run typecheck` / `-p tsconfig.app.json` (now clean except an old unused `isOnline` in FriendList.tsx:88). 165 tests pass. New APK not built yet.
+**Session 11, A3 ✅:** server libraries pinned: `supabase-js@2.57.4` (same as the app's) in `sweet-id` + `send-sweet-push` (`web-push@3.6.6`, `std@0.168.0`, `@noble/curves@2.4.0` were already exact); `index.html`: bolt.new og/twitter picture removed, Sweet title + description added, card type `summary` (picture later = #38). Functions need one redeploy to use the pinned version.
+**Session 11, Part B planning:** owner answered Q4-1 yes, Q4-3 yes (3 separate events), Q4-4 yes, Q4-5 a, Q4-6 yes, Q4-7 yes; Q4-2 (size hiding) open until the owner chooses a/b/c. PHASE4_PLAN section 4 has the answers + where file size is used. 4a waits for Q4-2 (padding is part of the format).
+**Session 11, Part B 4a ✅:** owner chose Q4-2 = b (Padmé) then "go". Built `src/lib/crypto/padme.ts`, `media.ts` (lockFile / unlockFile / newFileKey; 64 KiB pieces, XChaCha20-Poly1305, piece number + last mark + chat + file id in the checked data, `[u64 length][file][zero padding]` padded to a Padmé class, yields to the screen every N pieces), new error code `MEDIA_CORRUPT`, exports in `crypto/index.ts`, FORMATS "Media v1", `media.test.ts` (40 tests) + frozen sample `media-fixtures.ts`. 205 tests pass. `npm run typecheck`: only the old unused `isOnline` in FriendList.tsx:88 remains. Next: 4b (photos; needs a plan + go).
+
+**Session 11, Part B 4b 🧪:** owner answered Q4B-1/2/3 (yes, yes, 44 MB real). Built: migration 15 (private bucket `locked-media` + storage rules + unactivated accounts can't send media/locations, redefines `e2e_message_rules`); payload field `m` (`MediaRef`, validated on both sides, other-chat paths dropped); `lockedSrc.ts` (local id `https://locked.sweet.invalid/<chat>/<file>` + key registry); `mediaFiles.ts` (preview, lock + upload, download + open, 44 MB limit, perf-level yielding); `mediaCache.ts` (locked photos: download once, open, save unlocked copy, never a web request); `signedMedia.ts` (locked id can't be resolved/opened); `ChatImage.tsx` (blurred preview at Full level, "unavailable" on failure); `ImageViewerModal` (download from the local copy); `ChatWindow.tsx` (lock + upload on send, id/key made at queue time, unactivated media blocked with explanation, old `uploadImage` removed); `useOfflineSync.ts` (outbox locks + uploads); `db.ts` (`media_ref`). New tests: codec +5, messages +3, mediaFiles 15, mediaCache.locked 5; 228 total pass; typecheck only has the old `isOnline` warning; `vite build` OK. NOT pasted: migration 15. Next: owner pastes migration 15, then PC test (TESTING "4b"), then 4c.
+**Session 11, 4b bug (found by the owner 2026-12-05):** first real photo to another person stayed "Saved". Cause: the locked-photo reference check allowed a chat id of at most 64 characters, but a direct chat's id is two user ids joined = **73 characters**, so `encodePayload` threw `Bad media reference` AFTER the upload and the message went to the outbox. My tests used short ids (`chat-1`), so they missed it. Fix: limit 128 (`codec.ts`), tests now use a real 73-character chat id (codec, mediaFiles, mediaCache), plus a test that a 129-character id is refused. **Lesson: tests for anything that carries an id must use REAL-length ids.** 234 tests pass. The stuck photo: reopen the chat and tap it / restart the app; the outbox locks the same file again (no duplicate).
+
+**Session 11, Part B 4c 🧪:** owner said "do next step until i am testing 4b" → built 4c (no new questions). One send route for photo / voice / document (`lockKind`, `makeMediaRef`), `MediaRef.duration` (`m.d`), mime up to 127 characters and cleaned of parameters (`normalizeMime`; a recorder type "audio/webm;codecs=opus" and Word's 65-character type would both have failed the real flow), `safeDownloadName`, voice play + waveform from the opened file (memory only), documents saved under their real name, size limit explained at pick time, outbox generalised (only photos go into the photo cache). Applying the new rule (real-shaped data): tests use the 73-character chat id, real Word/PDF/recorder types, a real-length path. +18 tests (246 total pass), typecheck only the old `isOnline` warning, `vite build` OK. A full test run failed once (not reproducible in 5 reruns): the likely cause was my timer-tick test of "hands control back to the screen" finishing before the first tick; rewritten with a 40-piece job. Not verified: real server (migration 15 already pasted), second person, phone speed.
+**Session 11, Part B 4d 🧪 (written when the Node drive E: dropped out):** owner said "go" (whole-file download, 44 MB, recorder format kept, "a proper video player", zip idea answered no = #42). Built: `streamLockedFile` + `downloadAndUnlock(onProgress, signal)`; `readVideoInfo` (length incl. the recorded-webm "infinite" fix, size, preview frame) + shared `smallPreviewFrom`; `lockKind` 'video' in ChatWindow with video info read at pick/record time; ALL plain upload branches removed from ChatWindow and the outbox (`ensureMediaRef`); `videoPlayer.ts` (+19 tests) and 8 streaming-download tests; `components/video/` (`useLockedVideo`, `VideoSurface` with seek bar / time / mute + volume / speed / double-tap skip / PiP / full-screen / keyboard / auto-hiding controls / performance levels, `VideoViewer`, `VideoBubble` with preview, "Downloading 45%" + cancel, retry); `Message.tsx` shows video bubbles (also old plain videos). Verified: unit tests for the pieces (videoPlayer 19 + mediaFiles 30 passed before the last wiring) and `npm run typecheck` clean (only the old `isOnline`). NOT verified: the full test run + `vite build` after the last edits, the player in a real browser, a second person, the Redmi. See #43, #44.
+**Session 11, 4d verified:** the Node drive E: came back. `npm run typecheck` (only the old `isOnline`), 273 tests, `vite build` all OK. Built a temporary test page (records a real webm in Chrome, renders the player) and drove it in headless Chrome over the DevTools protocol: 40/40 checks passed (list in TESTING 4d note). First run showed 26/34 only because the test page lacked the app's CSS (a test-setup bug, not a player bug); with the real stylesheet everything passed. Temporary page + dev server removed. Not verified: real download from storage, second person, real touch, PiP, the Redmi.
+
+**Summary of session 11 (2026-12-05):** installed the newest app on the Redmi. A2 GIFs: built a proxy, then Giphy's own rules (no proxy/caching/rehosting) + privacy policy made Giphy impossible → owner chose C: Giphy and GIFs removed (privacy never compromised, rule written). A3 done. Part B: 4a file lock (Media v1 + Padmé size classes), 4b photos (migration 15 pasted; real-world bug: 73-character chat ids), 4c voice + documents, 4d videos + a proper player (verified in headless Chrome); every plain upload path removed. New rule: tests must use real-shaped data. Pending added: #37-#45 (GIF leftovers, link preview, slow sending #40, offline saved copies #45). Resume: PROGRESS "Where we stopped (end of session 11)".
+
+## Session 12: 2026-12-06
+- Read the docs, built + installed the app on the Redmi (twice; the USB link dropped each time and needed a replug).
+- **4e (real delete of stored files) POSTPONED** by the owner → OPEN_PROBLEMS #46; Clear chat (#15) is a button fix, not encryption.
+- **4f audited + code part done:** nothing writes/selects the server `media_url` any more (relockOld, messageFields, ChatWindow/outbox inserts, type). Migration 16 is only a DRAFT (`docs/encryption/PHASE4F_DRAFT_migration16.sql`); the owner's two counts, the wipe (ASK first) and the migration are still to do. PHASE4_PLAN section 7.
+- **Owner's 4b-4d test answers handled:** gallery picker now accepts videos; second full-screen button removed; new pending #47 (documents can't open in the phone app, owner decides), #48 (video note recorder upgrade, details needed), #49 (big-file + network checks not possible).
+- **#36 online dot reviewed (read-only):** findings in OPEN_PROBLEMS #36; owner put it back to PENDING. Privacy questions for the owner: global presence room, visit-tracking analytics, no hide-online setting.
+- **#40 sending slow SOLVED (owner confirmed "it worked"):** (1) the "sending" indicator now turns to sent when the insert is accepted instead of waiting for the realtime echo + re-download; (2) `warmUpSending()` prepares keys while typing so the first message after a pause is fast (read-only, 6 new tests; 279 tests pass). A timing switch `sweet.dev.sendTiming` is still in `messages.ts` (remove when the owner is done).
+- Not verified: the phone running the new build (installed at the end; owner to test), second person, Redmi speed.

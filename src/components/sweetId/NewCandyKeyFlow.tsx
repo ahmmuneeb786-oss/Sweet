@@ -67,8 +67,9 @@ export function NewCandyKeyFlow({ userId, onClose }: { userId: string; onClose: 
 
   const primary = 'w-full py-3 px-4 font-medium rounded-xl disabled:opacity-50 bg-gradient-to-r from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine';
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
-      <div className="w-full max-w-md px-4 py-8">
+    <div className="fixed inset-0 z-[90] flex justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
+      {/* my-auto: centred when it fits, scrolls from the top when taller than the screen (never cut off) */}
+      <div className="w-full max-w-md px-4 py-8 my-auto">
         <div className={`rounded-3xl shadow-2xl p-6 space-y-5 bg-th-card/95 text-th-ink border border-th-border ${isLowPerfMode ? '' : 'backdrop-blur-sm'}`}>
           {step !== 'saving' && step !== 'done' && (
             <div className="flex justify-end -mb-3">

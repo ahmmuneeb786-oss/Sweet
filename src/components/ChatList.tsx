@@ -29,6 +29,7 @@ import { usePresence } from '../hooks/usePresence';
 import { markChatsReady } from '../hooks/useChatsReady';
 import { useNotify } from '../contexts/NotificationContext';
 import { usePerformance } from '../contexts/PerformanceContext';
+import { AppDownloadBanner } from './appDownload/AppDownloadBanner';
 import { formatMessagePreview } from '../lib/messagePreview';
 import { loadHiddenMessageIds } from '../lib/hiddenMessages';
 import { onChatListRefresh } from '../hooks/chatListRefresh';
@@ -48,7 +49,6 @@ interface Chat {
   type: 'direct' | 'group';
   name: string | null;
   avatar_url: string | null;
-  theme: string;
   lastMessage?: {
     id?: string;
     content: string | null;
@@ -359,7 +359,6 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
       type: c.type,
       name: c.name,
       avatar_url: c.avatar_url,
-      theme: c.theme,
       // Gate on the timestamp, not the content — a photo/gif/voice message has
       // no text content but is still a real "last message" worth previewing.
       lastMessage: c.last_message_time ? {
@@ -429,7 +428,7 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
         .from('chat_participants')
         .select(`
           chat_id,
-          chats:chat_id ( id, type, name, avatar_url, theme, created_at )
+          chats:chat_id ( id, type, name, avatar_url, created_at )
         `)
         .eq('user_id', user.id)
         .eq('is_locked', false)
@@ -549,7 +548,6 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
             type: chatData.type,
             name: chatData.name,
             avatar_url: chatData.avatar_url,
-            theme: chatData.theme,
             last_message_content: lastMsg?.content,
             last_message_time: lastMsg?.created_at,
             last_message_type: lastMsg?.type,
@@ -770,6 +768,8 @@ export function ChatList({ selectedChatId, onSelectChat, onShowProfile, onShowFr
             )}
           </div>
         </div>
+
+        <AppDownloadBanner />
 
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-th-ink-faint" />

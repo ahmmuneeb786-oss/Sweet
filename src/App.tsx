@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react';
 import { useAuth, AuthProvider } from './contexts/AuthContext';
-import { NotificationProvider, useNotify } from './contexts/NotificationContext';
+import { NotificationProvider } from './contexts/NotificationContext';
 import { ConfirmProvider } from './contexts/ConfirmContext';
 import { PerformanceProvider } from './contexts/PerformanceContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -9,7 +9,7 @@ import type { LegacyTheme } from './theme/tokens';
 import { Auth } from './pages/Auth';
 import { Dashboard } from './pages/Dashboard';
 import { initializeDictionary } from './predictionService';
-import { Heart, Paperclip, X, Search } from 'lucide-react';
+import { Heart } from 'lucide-react';
 import { StrictLock } from './components/StrictLock';
 import { AppLockGate } from './components/AppLockGate';
 import { supabase } from './lib/supabase';
@@ -60,12 +60,6 @@ import { checkIntegrity } from './lib/native/integrity';
 import { isNativeApp } from './lib/platform';
 import { App as CapApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
-
-// Define the interface for our GIF objects
-export interface GifItem {
-  url: string;
-  packName: string;
-}
 
 export function useAnonymousVisitTracker() {
   useEffect(() => {
@@ -160,7 +154,6 @@ function SplashScreen({ message, overlay = false, showReloadHint = false }: { me
 
 function AppContent() { 
   const { user, profile, loading, signOut } = useAuth(); 
-  const { showSuccess } = useNotify();
   useAnonymousVisitTracker();
   useHeartbeat(user?.id);
   usePresence(user?.id);
@@ -204,8 +197,6 @@ function AppContent() {
     return () => clearTimeout(timer);
   }, [user?.id]);
 
-  const [showGifPanel, setShowGifPanel] = useState(false);
-  const [gifSearch, setGifSearch] = useState('');
   const { logEvent } = useVisitTracking();
   // Theme lives in ThemeProvider now. Components not yet on theme tokens
   // still get the closest 'light' | 'dark' | 'sweet' and the old setter.
@@ -214,8 +205,6 @@ function AppContent() {
     (v) => setLegacyTheme(typeof v === 'function' ? v(theme) : v),
     [theme, setLegacyTheme],
   );
-  const [previewGifs, setPreviewGifs] = useState<any[]>([]);
-  const [lastSearchQuery, setLastSearchQuery] = useState('');
   const [faceLockEnabled, setFaceLockEnabled] = useState(false);
   // Which user id we've finished the profile/face-lock check for. Deriving
   // profileSyncLoading from this (instead of a lagging boolean set inside an
@@ -266,16 +255,6 @@ function AppContent() {
   }, [isSplashUp]);
   const [isFaceRegistered, setIsFaceRegistered] = useState(false);
   const [isRegistering, setIsRegistering] = useState(false);
-  // Updated storage to handle objects instead of just strings
-  const [myGifs, setMyGifs] = useState<GifItem[]>(() => {
-    const saved = localStorage.getItem('sweet_user_gifs');
-    if (!saved) return [];
-    const parsed = JSON.parse(saved);
-    // Migration logic: If old data was just strings, convert them to "Recent" objects
-    return parsed.map((item: any) => 
-      typeof item === 'string' ? { url: item, packName: 'Recent' } : item
-    );
-  });
   
   const [savedDescriptor, setSavedDescriptor] = useState<number[] | null>(null);
 
@@ -434,10 +413,10 @@ function AppContent() {
     initializeDictionary();
   }, []);
 
-  // Persistence
+  // GIFs are switched off (privacy rule): delete any saved GIF links the old app kept.
   useEffect(() => {
-    localStorage.setItem('sweet_user_gifs', JSON.stringify(myGifs));
-  }, [myGifs]);
+    try { localStorage.removeItem('sweet_user_gifs'); } catch { /* storage blocked */ }
+  }, []);
 
   const updateFaceDescriptor = async (userId: string, descriptor: number[]) => {
   // saveVault also writes the device copy immediately — not just the
@@ -451,58 +430,6 @@ function AppContent() {
   // re-open the scanner, even though local/remote storage already had it.
   setSavedDescriptor(descriptor);
   };
-
-  // --- GIF LOGIC ---
-  
-  const handleAddFullPack = () => {
-    if (previewGifs.length === 0) return;
-
-    // Use the last search term or "Imported Pack" as the heading
-    const packName = lastSearchQuery || "Imported Pack";
-
-    const newGifs: GifItem[] = previewGifs.map(gif => ({
-      url: gif.images?.fixed_height?.url || gif,
-      packName: packName
-    }));
-
-    setMyGifs(prev => {
-      const existingUrls = prev.map(g => g.url);
-      const uniqueNewGifs = newGifs.filter(g => !existingUrls.includes(g.url));
-      return [...uniqueNewGifs, ...prev];
-    });
-
-    showSuccess(`Added "${packName}" pack to your library!`);
-  };
-
-const handleGifAction = async (input: string) => {
-  if (!input.trim()) return;
-
-  // Extension check tolerates a trailing query string (`...giphy.gif?cid=abc`),
-  // since real Giphy/Tenor share links almost always have one appended.
-  const isUrl = /\.(jpeg|jpg|gif|png|webp)(\?.*)?$/i.test(input) || input.includes('giphy.com/media');
-
-  if (isUrl) {
-    // Route it through the same preview grid a search result would use, so
-    // the user actually sees the gif that was parsed before it's saved,
-    // instead of it vanishing straight into the library with no confirmation.
-    setPreviewGifs([input]);
-    setLastSearchQuery('Recent');
-    setGifSearch('');
-  } else {
-    const API_KEY = 'JX6l9HNPFvbDyvn5Uazj0xboLaLtd2ev';
-    const url = `https://api.giphy.com/v1/gifs/search?api_key=${API_KEY}&q=${encodeURIComponent(input)}&limit=20&rating=g`;
-    
-    try {
-      const res = await fetch(url);
-      const { data } = await res.json();
-      setPreviewGifs(data || []);
-      // STICKY FIX: Save the search term so handleAddFullPack can use it!
-      setLastSearchQuery(input); 
-    } catch (err) {
-      console.error("Fetch failed", err);
-    }
-  }
-};
 
 if (loading || profileSyncLoading) {
   return <SplashScreen message="Preparing your inbox..." showReloadHint={showSlowHint} />;
@@ -567,9 +494,6 @@ if (loading || profileSyncLoading) {
           onSaveDescriptor={updateFaceDescriptor}
           user={user}
           setTheme={setTheme} 
-          onOpenGifPanel={() => setShowGifPanel(true)}
-          myGifs={myGifs}
-          setMyGifs={setMyGifs}
           isFaceRegistered={isFaceRegistered}
           onRegisterFace={() => setIsRegistering(true)}
           onSaveFace={updateFaceDescriptor}
@@ -578,94 +502,6 @@ if (loading || profileSyncLoading) {
           setFaceLockEnabled={setFaceLockEnabled}
         />
 
-        {/* --- GIF STUDIO MODAL --- */}
-        {showGifPanel && (
-          <div className="fixed inset-0 z-[100] flex items-end md:items-center justify-center p-0 md:p-4 animate-in fade-in duration-300">
-            <div className="absolute inset-0 bg-black/30 backdrop-blur-md" onClick={() => setShowGifPanel(false)} />
-
-            <div className="relative w-full max-w-lg h-[80vh] bg-th-card/95 text-th-ink backdrop-blur-2xl rounded-t-[32px] md:rounded-[32px] shadow-2xl border border-th-border flex flex-col overflow-hidden animate-in slide-in-from-bottom-10 duration-500">
-              
-              <div className="p-4 border-b border-th-border flex justify-between items-center bg-th-panel/50">
-                <div className="flex flex-col">
-                  <h3 className="text-th-link font-black text-xs tracking-widest uppercase">GIF Studio</h3>
-                  <span className="text-[10px] text-th-ink-soft font-bold">Search or add your pack</span>
-                </div>
-                
-                <div className="flex items-center gap-2">
-                  {previewGifs.length > 0 && (
-                    <button 
-                      onClick={handleAddFullPack}
-                      className="px-3 py-1.5 bg-th-primary text-th-on-primary text-[10px] font-black uppercase rounded-full hover:opacity-90 shadow-sm transition-all flex items-center gap-1"
-                    >
-                      <Heart className="w-3 h-3 fill-current" />
-                      Save Pack
-                    </button>
-                  )}
-
-                  <button 
-                    onClick={() => setShowGifPanel(false)}
-                    aria-label="Close GIF Studio"
-                    className="w-8 h-8 flex items-center justify-center bg-th-secondary text-th-on-secondary rounded-full hover:bg-th-primary hover:text-th-on-primary transition-all"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex-1 flex flex-col overflow-hidden">
-                <div className="p-4 space-y-3">
-                  <div className="relative">
-                    <input 
-                      type="text"
-                      placeholder="Search Giphy Packs or Paste Link..."
-                      value={gifSearch}
-                      className="w-full p-4 pr-12 rounded-2xl bg-th-input border-none outline-none text-th-ink placeholder:text-th-ink-faint font-bold text-sm shadow-inner"
-                      onChange={(e) => setGifSearch(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleGifAction(gifSearch)}
-                    />
-                    <button onClick={() => handleGifAction(gifSearch)} className="absolute right-4 top-1/2 -translate-y-1/2 text-th-link hover:opacity-80 active:scale-90 transition-transform">
-                      {gifSearch.startsWith('http') ? <Paperclip className="w-5 h-5" /> : <Search className="w-5 h-5" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex-1 overflow-y-auto px-4 pb-6 scrollbar-hide">
-                  {previewGifs.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-20 opacity-30">
-                      <div className="w-20 h-20 bg-th-secondary rounded-full flex items-center justify-center mb-4">
-                        <Heart className="w-10 h-10 text-th-primary fill-current" />
-                      </div>
-                      <p className="font-black text-xs text-th-ink uppercase tracking-tighter">Search to preview a pack</p>
-                    </div>
-                  ) : (
-                    <div className="columns-2 gap-3 space-y-3 pt-2">
-                       {previewGifs.map((gif, index) => {
-                         const gifUrl = gif.images?.fixed_height?.url || gif;
-                         return (
-                           <div key={gif.id || index} className="relative group overflow-hidden rounded-xl border-2 border-th-card shadow-sm">
-                             <img src={gifUrl} className="w-full h-auto block" alt="Gif" />
-                             <button 
-                               onClick={() => {
-                                 setMyGifs(prev => {
-                                   if (prev.some(g => g.url === gifUrl)) return prev;
-                                   return [{ url: gifUrl, packName: lastSearchQuery || 'Recent' }, ...prev];
-                                 });
-                                 showSuccess("Added to Library!");
-                               }}
-                               className="absolute inset-0 bg-th-primary/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
-                             >
-                               <Heart className="text-white fill-current w-6 h-6" />
-                             </button>
-                           </div>
-                         );
-                       })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

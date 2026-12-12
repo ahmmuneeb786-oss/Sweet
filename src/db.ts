@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { MediaRef } from './lib/e2e/codec';
 
 // Structure of a chat saved locally
 export interface LocalChat {
@@ -6,7 +7,6 @@ export interface LocalChat {
   type: 'direct' | 'group'; 
   name: string | null;      
   avatar_url: string | null;
-  theme: string;            
   last_message_content?: string | null;
   last_message_time?: string;
   // Carried so the chat-list preview can label by kind (Photo/GIF/Voice/…)
@@ -57,6 +57,8 @@ export interface LocalMessage {
   content: string | null;
   type: string;
   media_url: string | null;
+  /** A locked photo's reference (Phase 4 4b). Kept here beside the local copy of the message (owner Q4B-1). */
+  media_ref?: MediaRef | null;
   reply_to_id: string | null;
   is_edited: boolean;
   is_deleted: boolean;
@@ -84,6 +86,9 @@ export interface PendingMessage {
   // Already-hosted media (e.g. a picked GIF) that needs no upload at all —
   // just re-insert with this URL once we're back online.
   media_url?: string | null;
+  // A locked photo: its id, key and details were made when it was queued, so a retry
+  // locks the identical file (Phase 4 4b). The plain photo stays in media_blob.
+  media_ref?: MediaRef;
   // The message this one replies to, if any — re-inserted once back online.
   reply_to_id?: string | null;
   created_at: string;

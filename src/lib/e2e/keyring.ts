@@ -19,7 +19,8 @@ import {
 import { equalBytes } from '../crypto/bytes';
 import { openBundle, sealBundle, type BundleEntry } from './keyBundle';
 import { keyTtl, protectiveMode } from './protective';
-import { loadArkFromDevice, openIdentitySecrets } from '../sweetId/accountKeys';
+import { loadArkFromDevice, openIdentitySecrets, type OpenedIdentity } from '../sweetId/accountKeys';
+import { trustedGenerations, wipeGens, type HistoryRow } from './identityGen';
 import { deviceRecordForUser } from '../sweetId/device';
 import { loadSecret, storeSecret } from '../sweetId/secureStore';
 import {
@@ -60,7 +61,7 @@ const idSecretsKey = (userId: string) => `sweet.e2e.idsec.${userId}`;
 
 /** My identity secrets, opened with the ARK. The CALLER must wipe them
  * (wipeIdentity) as soon as it's done. */
-async function openMyIdentity(userId: string) {
+export async function openMyIdentity(userId: string): Promise<OpenedIdentity> {
   await initCrypto();
   const ark = await loadArkFromDevice(userId);
   if (!ark) throw new E2eError('no_ark');
@@ -83,8 +84,28 @@ async function openMyIdentity(userId: string) {
   }
 }
 
-function wipeIdentity(id: Awaited<ReturnType<typeof openMyIdentity>>) {
-  wipe(id.signSeed, id.hybrid.x25519, id.hybrid.mlkemSeed);
+export function wipeIdentity(id: OpenedIdentity) {
+  wipeGens(id.all); // all[0] is the current generation
+}
+
+/** After "Reset my keys" (3e-e): this phone continues with the new locked identity
+ * and a new device id, so its next send registers a fresh device key. */
+export function rememberResetIdentity(userId: string, lockedSecrets: string): void {
+  try {
+    localStorage.setItem(idSecretsKey(userId), lockedSecrets);
+    localStorage.removeItem(devMetaKey(userId));
+  } catch {
+    /* fetched again from the server next time */
+  }
+}
+
+/** Forget the locally cached identity (it is fetched again from the server). */
+export function forgetCachedIdentity(userId: string): void {
+  try {
+    localStorage.removeItem(idSecretsKey(userId));
+  } catch {
+    /* nothing cached */
+  }
 }
 
 // ---- this device's signing key -------------------------------------------------------
@@ -172,13 +193,17 @@ export interface PublicKeys {
   devices: DeviceKey[];
   /** their account keys differ from the ones this device pinned earlier */
   keyChanged: boolean;
+  /** current identity generation (1 until their first "Reset my keys") */
+  generation: number;
 }
 
 interface DirRow {
   user_id: string;
   identity_sign_pub: string;
   identity_hybrid_pub: string;
-  devices: { deviceId: string; signPub: string; cert: string; createdAt: string; revokedAt: string | null }[];
+  identity_generation?: number;
+  history?: { generation: number; signPub: string; hybridPub: string; vouch: string }[];
+  devices: { deviceId: string; signPub: string; cert: string; generation?: number; createdAt: string; revokedAt: string | null }[];
 }
 
 /** Public keys of these people (only activated accounts you share a chat with
@@ -194,10 +219,23 @@ export async function publicKeys(me: string, userIds: string[]): Promise<Map<str
     try {
       const signPub = fromBase64Url(r.identity_sign_pub);
       const hybridRaw = fromBase64Url(r.identity_hybrid_pub);
+      const generation = r.identity_generation ?? 1;
+      // Old generations (3e-e) count only through the chain of vouches that
+      // starts at the CURRENT keys (the ones pinned below / Candy-checked).
+      const history: HistoryRow[] = [];
+      for (const h of r.history ?? []) {
+        try {
+          history.push({ generation: h.generation, signPub: fromBase64Url(h.signPub), hybridPub: fromBase64Url(h.hybridPub), vouch: fromBase64Url(h.vouch) });
+        } catch {
+          /* malformed: the chain stops there */
+        }
+      }
+      const gens = trustedGenerations(r.user_id, { generation, signPub, hybridPub: hybridRaw }, history);
       const devices: DeviceKey[] = [];
       for (const d of r.devices ?? []) {
         const dPub = fromBase64Url(d.signPub);
-        if (!verifyDeviceCert(signPub, r.user_id, d.deviceId, dPub, fromBase64Url(d.cert))) continue; // forged: ignore
+        const certBy = gens.get(d.generation ?? 1);
+        if (!certBy || !verifyDeviceCert(certBy.signPub, r.user_id, d.deviceId, dPub, fromBase64Url(d.cert))) continue; // forged or untrusted: ignore
         devices.push({
           deviceId: d.deviceId,
           signPub: dPub,
@@ -206,7 +244,7 @@ export async function publicKeys(me: string, userIds: string[]): Promise<Map<str
         });
       }
       seen[r.user_id] = keyFingerprint(signPub, hybridRaw);
-      out.set(r.user_id, { userId: r.user_id, signPub, hybridPub: decodeHybridPublicKey(hybridRaw), devices, keyChanged: false });
+      out.set(r.user_id, { userId: r.user_id, signPub, hybridPub: decodeHybridPublicKey(hybridRaw), devices, keyChanged: false, generation });
     } catch {
       /* malformed row: treated as "not ready" */
     }
@@ -287,10 +325,17 @@ export async function openEpochKey(me: string, chatId: string, epoch: number): P
   // checked against the same signed commit.
   if (!copy) return keyFromBundle(me, chatId, epoch, stmt.commit);
 
+  // A copy made before a "Reset my keys" is sealed to an older generation: try each, newest first.
   const id = await openMyIdentity(me);
   try {
-    return openEpochKeyCopy(id.hybrid, chatId, epoch, me, fromBase64Url((copy as { sealed: string }).sealed), stmt.commit);
-  } catch {
+    const sealed = fromBase64Url((copy as { sealed: string }).sealed);
+    for (const g of id.all) {
+      try {
+        return openEpochKeyCopy(g.hybrid, chatId, epoch, me, sealed, stmt.commit);
+      } catch {
+        /* not this generation */
+      }
+    }
     throw new E2eError('bad_epoch', 'copy does not open');
   } finally {
     wipeIdentity(id);
@@ -376,13 +421,21 @@ async function keyFromBundle(me: string, chatId: string, epoch: number, commit: 
     if (!cached || Date.now() - cached.at > keyTtl(BUNDLE_TTL)) {
       forgetBundle(cacheKey);
       const id = await openMyIdentity(me);
+      let opened: BundleEntry[] | null = null;
       try {
-        cached = { entries: openBundle(id.hybrid, chatId, me, b.from_epoch, b.to_epoch, fromBase64Url(b.sealed)), at: Date.now() };
-      } catch {
-        continue; // unreadable bundle: try the next
+        for (const g of id.all) {
+          try {
+            opened = openBundle(g.hybrid, chatId, me, b.from_epoch, b.to_epoch, fromBase64Url(b.sealed));
+            break;
+          } catch {
+            /* not this generation */
+          }
+        }
       } finally {
         wipeIdentity(id);
       }
+      if (!opened) continue; // unreadable bundle: try the next
+      cached = { entries: opened, at: Date.now() };
       openedBundles.set(cacheKey, cached);
       // Protective mode (rooted phone): a bundle holds many keys, so it's wiped
       // by a timer after 10 s instead of waiting for the next use.

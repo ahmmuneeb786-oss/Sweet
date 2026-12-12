@@ -28,6 +28,17 @@ export {
 } from './bytes';
 export { ctx, type Ctx } from './context';
 export { generateKey, KEY_BYTES } from './aead';
+export {
+  lockFile,
+  unlockFile,
+  newFileKey,
+  MAX_MEDIA_BYTES,
+  PIECE_BYTES,
+  MEDIA_HEADER_BYTES,
+  type MediaOptions,
+  type LockedMedia,
+} from './media';
+export { padme, paddedPlainSize, MIN_PADDED_BYTES } from './padme';
 export { sealData, openData, openDataText, readEnvelopeHeader, type EnvelopeHeader } from './envelope';
 export {
   deriveKey,

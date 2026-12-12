@@ -3,6 +3,9 @@ import { supabase } from '../lib/supabase';
 import { localDB, type PendingMessage } from '../db';
 import { saveMediaBlob } from '../lib/mediaCache';
 import { messageFields, writeWithFreshKey } from '../lib/e2e/messages';
+import { lockAndUpload, makeMediaRef, newFileIds, yieldEveryFor } from '../lib/e2e/mediaFiles';
+import type { MediaRef } from '../lib/e2e/codec';
+import { lockedSrc, registerMediaRef } from '../lib/e2e/lockedSrc';
 import { E2eError } from '../lib/e2e/keyring';
 import { flushReactionQueue } from '../lib/e2e/reactions';
 import { flushReceiptQueue } from '../lib/e2e/receipts';
@@ -46,30 +49,33 @@ export function subscribeToSyncEvents(chatId: string, callback: (result: SyncRes
   };
 }
 
-const BUCKET_BY_TYPE: Record<string, string> = {
-  image: 'chat-media',
-  video: 'chat-media',
-  voice: 'voice-notes',
-  file: 'chat-docs',
-};
-
-async function uploadPendingMedia(pending: PendingMessage): Promise<string | null> {
-  // Already-hosted media (e.g. a GIF picked from the keyboard) — nothing to
-  // upload, the URL is already good to insert as-is.
-  if (pending.media_url) return pending.media_url;
+/**
+ * Every file in the outbox goes out LOCKED. A message queued by an older version of the app has no reference yet:
+ * make one now and keep it with the queued message, so a retry locks the identical file (same id, same key, same bytes).
+ */
+async function ensureMediaRef(pending: PendingMessage): Promise<MediaRef | null> {
+  if (pending.media_ref) return pending.media_ref;
   if (!pending.media_blob) return null;
+  const ref = makeMediaRef({ chatId: pending.chat_id, ids: newFileIds(), size: pending.media_blob.size, mime: pending.media_blob.type });
+  await localDB.pendingMessages.update(pending.id, { media_ref: ref });
+  return ref;
+}
 
-  const bucket = BUCKET_BY_TYPE[pending.message_type] || 'chat-media';
-  const fileName = pending.media_file_name || `${pending.id}`;
-  const filePath = `${pending.sender_id}/${Date.now()}_${fileName}`;
-
-  const { error: uploadError } = await supabase.storage.from(bucket).upload(filePath, pending.media_blob);
-  if (uploadError) throw uploadError;
-
-  const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
-  // Keep our own copy of a sent photo, so the sender never downloads it.
-  if (pending.message_type === 'image') void saveMediaBlob(data.publicUrl, pending.media_blob, pending.chat_id);
-  return data.publicUrl;
+async function uploadPendingMedia(pending: PendingMessage, ref: MediaRef | null): Promise<string | null> {
+  // Lock the plain file with the id + key made when it was queued and upload the locked bytes. The same
+  // bytes + id + key always give the identical file, so a retry is safe (Phase 4 4b-4d).
+  if (ref && pending.media_blob) {
+    await lockAndUpload(pending.media_blob, { fileIdHex: ref.path.split('/')[1], key: ref.key }, {
+      chatId: pending.chat_id, mime: ref.mime, width: ref.width, height: ref.height, preview: ref.preview, yieldEvery: yieldEveryFor('reduced'),
+    });
+    const src = lockedSrc(ref.path); // a LOCAL name only; nothing about it goes into the message row
+    registerMediaRef(src, ref);
+    if (pending.message_type === 'image') void saveMediaBlob(src, pending.media_blob, pending.chat_id); // photos only
+    return src;
+  }
+  // An old GIF link (GIFs are switched off) needs no upload.
+  if (pending.media_url) return pending.media_url;
+  return null;
 }
 
 /** Queue a message that failed to send. Call this from the send catch block. */
@@ -81,7 +87,8 @@ export async function queuePendingMessage(pending: PendingMessage) {
 /** Attempt to actually send one queued message. Used by both auto-sync and manual "tap to retry". */
 export async function sendPendingMessage(pending: PendingMessage): Promise<SyncResult> {
   try {
-    const mediaUrl = await uploadPendingMedia(pending);
+    const mediaRef = await ensureMediaRef(pending);
+    const mediaUrl = await uploadPendingMedia(pending, mediaRef);
 
     // Locked right before it leaves (encryption step 3b); the queued copy on
     // this device stays readable, like the rest of the local cache (Q5).
@@ -92,12 +99,12 @@ export async function sendPendingMessage(pending: PendingMessage): Promise<SyncR
         replyToId: pending.reply_to_id ?? null,
         fileName: pending.media_file_name ?? null,
         mediaUrl: pending.message_type === 'gif' ? mediaUrl : null, // locked (3c-c)
+        media: mediaRef, // a locked file (photo, voice note, document, video)
       }),
       (fields) => supabase.from('messages').insert({
         id: pending.id,
         chat_id: pending.chat_id,
         sender_id: pending.sender_id,
-        media_url: mediaUrl,
         ...fields,
       }),
       pending.chat_id,

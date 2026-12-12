@@ -174,3 +174,85 @@ Context added: `chat.keybundle`. Local: `sweet.e2e.packAt.<me>` (last pack time)
   check), `sweet.integrity.ack` = `{kinds, at}` (the "Rooted device" switch: the kinds it was turned on for; cleared when nothing is found).
 - Test switch: `sweet.dev.fakeRoot` = comma list of kinds.
 - Protective-mode epochs use reason `time` (reason `protective` is no longer written; still accepted for old rows).
+
+**Reset my keys (3e-e)** (`src/lib/e2e/identityGen.ts`, `src/lib/sweetId/accountKeys.ts` + `keyReset.ts`, migration 13):
+- Identity **generations**: 1 at activation, +1 per reset (`sweet_accounts.identity_generation`).
+- Identity secrets **v2** = `sealData(deriveKey(ARK, "identity-secrets"), plain, ctx("identity.secrets.v2", userId))`,
+  plain = `[0x02][count]` then count × (`[u32be generation][32-byte signing seed][99-byte hybrid secret key]`), **newest first**, generations
+  strictly decreasing, 1–64 entries. v1 (`ctx("identity.secrets", userId)`, 32 + 99 bytes) is still read as generation 1. Readers try v2, then v1.
+- History of old PUBLIC keys: table `e2e_identity_history` (generation, sign_pub, hybrid_pub, vouch). `vouch = sign(seed of generation g+1,
+  ctx("id.history", userId), encodeParts(u32be(g), signPub_g, encodedHybridPub_g))`. Readers trust generation g only if every link from the
+  CURRENT keys down to g verifies (first missing/bad link stops the chain).
+- Device keys: `e2e_device_keys.generation` (set by the server) = which generation's identity key signed the certificate; certificates are
+  checked with THAT generation's key. A reset revokes every old device key and gives the resetting phone a new device id.
+- Chat keys made before my reset are replaced on my next send with reason `reset` (compared with the SERVER's reset time).
+- Fingerprint detail for `keys-reset` = `SHA-256(signPub ‖ hybridPub ‖ SHA-256(identitySecrets) ‖ SHA-256(candyKeyLock) ‖ vouch)`, signed via
+  `actionMessage("keys-reset", challenge, detail)` like other important actions.
+- Local: `sweet.e2e.resetAt.<me>` (server reset time, ms), `sweet.e2e.resetInfo.<me>` (last reset / next allowed, offline-first),
+  secure store `ark-pending-<me>` (the new ARK, only while a reset is in flight).
+Contexts added: `identity.secrets.v2`, `id.history`.
+
+## Location messages (Phase 4 Part A, step A1, 2026-11-27)
+- Message type `location` (inside the locked payload `t`; for an unactivated account's plain row, the `type` column).
+- Content (`c`) = a geo URI (RFC 5870): `geo:<lat>,<lng>` or `geo:<lat>,<lng>;u=<metres>`. Numbers written with 5 decimals
+  (≈ 1 m); lat −90…90, lng −180…180, `u` = GPS accuracy in whole metres (0 < u ≤ 9 999 999; left out for a hand-placed pin).
+  Readers accept exactly this pattern and nothing else (`src/lib/map/geo.ts`, `parseGeo`); anything else is shown as nothing / plain text.
+- Never a website link. The app draws its own map and builds any link (Android `geo:` "open with") itself from the numbers.
+- Old messages (before 2026-11-27): type `text`, content exactly `📍 My Location: https://maps.google.com/?q=<lat>,<lng>`. Still shown
+  as a location (read-only), ONLY on an exact match (`parseLegacyLocation`). New messages never use it.
+- No new payload field and no server change: a location is locked/signed like any text message.
+
+## Sweet map v1 (built-in world map, Phase 4 Part A, step A1)
+Not secret (public-domain Natural Earth 5.1.2 data shipped with the app), but the layout is fixed; a change = a new version
+(new folder / file version + new cache names `sweet-map-v1` (service worker) and `/__sweet-map-card/v1/` (card pictures)).
+Built by `scripts/build-map-data.mjs`; served from `public/map/`.
+- `w0.json` (zooms 0–3, 110 m data), `w1.json` (zooms 4–5, 50 m data), `c/<x>_<y>.json` (zoom 6+, 10 m data in 10°×10° squares,
+  `x = floor((lng+180)/10)`, `y = floor((lat+90)/10)`). `w0.json` also has `cells` (list of existing squares) and `cell` (= 10).
+- File: `{ "v": 1, "q": <int>, "layers": { "land", "lake", "river", "b0", "b1" }, "city": [...] }`.
+  Coordinates are integers = degrees × `q` (100 for w0/w1, 1000 for squares).
+  Layer = list of `[minZoom, parts]`; part = `[x0, y0, dx1, dy1, …]` (first point, then differences). `land`/`lake` parts are rings
+  (filled even-odd; cut at square edges); `river`, `b0` (country borders), `b1` (region borders) parts are lines.
+  City = `[name, x, y, minZoom, capital 1/0]`, most important first.
+- Drawing: Web Mercator, 256-px squares (`src/lib/map/render.ts`), max data zoom 10 (the map enlarges up to 12).
+
+## Media v1 (locked files, Phase 4 Part B, step 4a, 2026-12-05)
+Code: `src/lib/crypto/media.ts` + `padme.ts`. Frozen samples: `__tests__/media-fixtures.ts`. **Never change; upgrades add a version.**
+
+A locked file (what is uploaded to storage):
+```
+[0]=0x53 [1]=0x01 [2]=0x20            common header, suite 0x20 = media file
+[3 .. 19)    file id (16 random bytes, unique per file)
+[19 .. 23)   piece size, u32 = 65536
+[23]         flags = 0x00 (reserved; anything else is refused)
+then pieces, each = XChaCha20-Poly1305 ciphertext + 16-byte tag
+```
+- **Key:** a random 32-byte key per file, kept inside the locked message (4b). Never reused for another file.
+- **Piece i** locks up to 65536 plaintext bytes (only the last may be shorter, at least 1 byte). Nonce = 24 bytes, all zero except the last 4 = i (u32 big-endian); safe because the key is unique to the file.
+- **Checked data (associated data)** of piece i = `encodeParts(header[0..24), u32(i), [1 if last piece else 0], ctx("media.file", chatId, hex(file id)))`. So a piece can't be swapped, reordered, dropped, added, moved to another file or chat. Every piece opens on its own.
+- **Plain bytes** (before locking, split into pieces): `[u64 real length, big-endian][file bytes][zero padding]`. Total length = `max(1024, padme(8 + real length))`.
+- **Padmé** (Nikitin et al. 2019): `E = floor(log2 L)`, `S = floor(log2 E) + 1`, `unit = 2^(E - S)`, result = `ceil(L / unit) * unit`; for L < 2 the result is L. At most ~12% extra (about 2% for a 50 MB file). The reader requires the total to be exactly this size class for the real length, and every padding byte to be zero.
+- **Stored size** = 24 + padded plain + 16 × pieces. The server sees only this (a size class).
+- **Errors:** `MEDIA_CORRUPT` for everything wrong (changed, cut, swapped, extended, wrong key/chat/file, bad padding, bad header); `UNSUPPORTED_VERSION` if byte 1 is not 0x01. A file is never partly shown.
+- **Limits:** the core refuses files over 2^32 bytes; the app will set 50 MB (Q4-7).
+- Tests: 40 in `media.test.ts` (round trips 0 B … 50 MB, every tamper case, Padmé rules, frozen sample).
+
+## Locked photos in messages (Phase 4 Part B, step 4b, 2026-12-05)
+- **Bucket `locked-media`** (private; migration 15): files are Media v1 locked files stored as `application/octet-stream` under the name
+  `<chat id>/<file id hex>` (32 hex characters). No user id, no real name, no extension. Upload: an activated member of that chat; read: members of
+  that chat; delete: the uploader. No update (a retry sends the identical bytes; "already exists" counts as done).
+- **Message payload field `m`** (inside the locked message, see `codec.ts` `MediaRef`): `{ p: path, k: file key (base64url, 32 bytes), s: real size, y: mime,
+  w?: width, h?: height, pv?: preview }`. `pv` = a tiny JPEG (longest side <= 32 px) as plain base64, <= 4000 characters. The reader validates every
+  field and **drops** a bad reference; it also ignores a reference whose path starts with another chat's id.
+- `messages.media_url` stays EMPTY for locked photos. On the phone the reference becomes a local id `https://locked.sweet.invalid/<chat id>/<file id>` (only a name for the
+  on-device unlocked copy; `.invalid` can never be reached, and no code loads it) plus `media_ref` stored beside the local message copy (owner Q4B-1).
+- **Size limit:** 44,000,000 real bytes (a locked file is up to ~12% bigger; Supabase's free plan refuses objects over 50 MB).
+
+### Voice notes and documents (Phase 4 Part B, step 4c, 2026-12-05)
+Same locked files and same bucket as photos. Differences, all inside the locked message:
+- `m.d` = length in seconds (voice notes; number 0..86400, 2 decimals) so the bubble shows it before the download. A bad value drops the whole reference.
+- `m.y` = the real type with NO parameters, lower case ("audio/webm", not "audio/webm;codecs=opus"; empty becomes "application/octet-stream"); up to 127 characters after the slash (Word documents are 65).
+- The real file name of a document is the payload's own `f` field (and `c`), inside the lock; storage only has `<chat id>/<random>`.
+- Not cached on the phone (unlike photos): a voice note is downloaded + opened when played and kept only in memory; a document is downloaded + opened when tapped and saved as a file under its real name (reserved characters, folders and leading dots removed).
+
+### Videos (Phase 4 Part B, step 4d, 2026-12-05)
+Same locked files and bucket. Inside the locked message: `m.d` = length in seconds, `m.w`/`m.h` = size, `m.pv` = tiny preview (a frame near the start), `m.y` = type without parameters ("video/webm", "video/mp4"). A video recorded in the browser (webm) says its length is "infinite": the phone measures it by jumping to the end before writing `m.d`. Not cached on the phone (a big file would fill it); opened in memory, at most 2 videos kept open at once. Download is read as a stream (progress + cancel) from `.../storage/v1/object/authenticated/locked-media/<path>` with the user's own sign-in.

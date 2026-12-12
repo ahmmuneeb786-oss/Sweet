@@ -1,6 +1,6 @@
 # Encryption + Sweet ID: progress
 
-Last updated: 2026-11-26 (session 7: 3e-d fully planned and split into 3e-d-1 / 3e-d-2; next: build 3e-d-1). **Read this whole file first** when picking the work up again.
+Last updated: 2026-11-28 (end of session 10: phone back; migration 14 pasted; Phase 4 A1 ✅; new-chat first-message bug fixed, app built not installed; next: online-dot review (#36) or A2).
 
 ## How to read these files (so nothing gets misunderstood)
 - **This file is the source of truth.** If any other file disagrees with it, this file wins.
@@ -22,9 +22,11 @@ Last updated: 2026-11-26 (session 7: 3e-d fully planned and split into 3e-d-1 / 
 - [../SESSION_LOG.md](../SESSION_LOG.md): what happened in each work session.
 
 ## Working rules (from the owner)
+- **"Tests pass" is not "it works" (owner, 2026-12-05).** A previous session and this one both handed over green tests that were broken in real use. Tests must use REAL-SHAPED data: real ids (a direct chat id is 73 characters: two user ids joined), real sizes, real message flows (new chat, offline, two devices), and anything that carries an id, a length or a format needs a test at the real length AND at the limit + 1. Before saying "done": trace the whole real flow (create, send, receive, reopen, offline), check limits and formats against what the app really produces, and test it in the real app myself where I can (PC). Say plainly what was NOT verified.
 - Plan first, explain, wait for "go". Ask whenever unsure. Nothing gets built outside the owner's knowledge.
 - Privacy is the app's core promise. Never compromise it. **"Everything has to be encrypted; we can't skip anything and
   then claim at launch that everything is encrypted"** (owner, 2026-11-21).
+- **PRIVACY IS NEVER COMPROMISED. Never, ever (owner, 2026-12-05).** No feature, deadline, convenience or "temporary exception" may weaken it. If a feature can't be built privately (e.g. GIFs through Giphy), it is **switched off** and the owner **finds another way** to build it properly later. Never offer "ship it with a disclosure" as the answer; offer a private route or removal.
 - **No third party in the app's system** (no Google Play Integrity, etc.).
 - Small details matter: say why a button is disabled, use red/green fields and clear errors, add convenient buttons.
 - Every new screen follows the performance levels (full/reduced/minimal). Low-end phones must never freeze.
@@ -44,8 +46,8 @@ Last updated: 2026-11-26 (session 7: 3e-d fully planned and split into 3e-d-1 / 
 | 0.5 | Real app: Capacitor Android, Tauri desktop scaffold, Electron removed | ✅ done. Known bug: native bar colours (OPEN_PROBLEMS #4) |
 | 1 | Crypto core `src/lib/crypto/` | ✅ done, tested |
 | 2a–2f | Sweet ID (username-only accounts, fingerprint chip keys, Candy Key, Candy Match, recovery, PIN, switch-over) | ✅ all done + tested by 2026-11-20 (details below) |
-| **3** | **Encrypted messages** | 🔨 **NOT finished.** 3a–3d done; 3e-a, 3e-b, 3e-c built; **3e-d and 3e-e still to build** (see "Phase 3 in detail") |
-| 4 | Encrypted media (photo/voice/file/video files + their links) | ⏳ |
+| **3** | **Encrypted messages** | 🧪 **NOT finished: building closed 2026-11-27 (3a–3f built), tests + open problems remain.** Remaining tests are on the pending list; migration 14 pasted 2026-11-28 (see "Where we stopped") |
+| 4 | Part A: media messages done properly + no third party (location, GIFs, calls). Part B: encrypted media (photo/voice/file/video files + their links) | 🔨 Part B: **4a ✅ file lock; 4b 🧪 photos built 2026-12-05 (migration 15 + test pending)**, next 4c. Part A in progress (A1 ✅ tested 2026-11-28; A2 GIFs: Giphy REMOVED 2026-12-05 (owner: option C); own GIF system later = #33); Part B not started. Plan: PHASE4_PLAN.md |
 | 5 | Encrypted profiles, usernames (blind index), personal data (themes, starred/pinned, vault, jars); random "Sweet Code" for discovery | ⏳ |
 | 6 | Native push + notification features re-wired (phone decrypts the push itself) | ⏳ |
 | 7 | Moving data: not needed (no real users; test data was wiped in 2f) | – |
@@ -66,6 +68,7 @@ Phase 2 detail: 2a chip plugin + Argon2 worker ✅ · 2b `sweet-id` server ✅ �
 | 3c-d | Messages sent before activation get encrypted at activation | 🧪 built 2026-11-21, **not tested yet** (TESTING.md 3c-d) |
 | 3d | Encrypted ticks: one locked "read up to here" marker per person per chat (`chat_receipts`); no "delivered" state; offline sends show "Saved"; unread badges counted on the phone; `delivery_status` + `status` dropped | ✅ tested 2026-11-22 (after 2 fixes: tick flash, official-chat badge). Pending tests #17 (two devices), #18 (unactivated) |
 | **3e** | **Protection** (3e-a ✅ mostly, Refresh test → #21; 3e-b built, test pending, warning-bar test waits for 3e-e; 3e-c built, migration 12 pasted, test → #23; **3e-d-1 ✅ tested 2026-11-26 (hourly-key check → #27); 3e-d-2 ✅ tested 2026-11-27 (recovery block test → #28)**; 3e-e later, owner): Candy Check screen + key-change warnings; Refresh keys (1 h cooldown) and Reset my keys (72 h cooldown) buttons with "last used" times; rooted/modified phone handling (own checks only, protective mode); key archive packing; 🔒 "end-to-end encrypted" explanation screen | ⏳ (needs a plan + "go") |
+| 3f | Finish Phase 3: phone tests → pending list (owner); unused columns removed from the code + migration 14 (`is_online`, `push_subscription`, `chats.theme`, `chats.last_message`); #22, #14, #15 stay pending (owner) | 🧪 built 2026-11-27, not tested; migration 14 + TESTING "3f" → pending #32 |
 **Detailed plans for every remaining step (3d, 3e-a to 3e-e, 3f) with decided points, open questions (Q-…), files and tests: PHASE3_PLAN.md section 15.** Order: 3d → 3e-a → 3e-b → 3e-c → 3e-d → 3e-e → 3f.
 Already done early (planned for 3e): keys are wiped from memory when the app goes to the background and on log out.
 Not in Phase 3: **forwarding** (owner moved it to the pending list, #11).
@@ -131,7 +134,7 @@ Drop a column once no code uses it any more (check `src/`, `supabase/functions/`
 - `messages.media_url`: **still used** (photo/voice/file/video storage links until Phase 4; unactivated accounts' GIFs). Drop in Phase 4.
 - `messages.content`, `reply_to_id`, `file_name`: still used by unactivated accounts' plain messages (and `content` by the official chat and theme notes).
 - Already dropped: `message_reactions` (whole table, 3c-a); `messages.delivery_status`, `messages.status` (3d, in migration 11).
-- Phase 0 list still to check: `profiles.is_online`, `profiles.push_subscription`, `chats.theme`, `chats.last_message`.
+- Dropped in 3f (migration 14, 2026-11-27; code updated, migration pasted only after the phone has the new app): `profiles.is_online`, `profiles.push_subscription` (+ its old trigger), `chats.theme`, `chats.last_message`. `profiles.last_seen` stays (heartbeat).
 
 ## Server pieces (owner pastes SQL in the dashboard; deploys functions)
 Migrations, in order (all safe to re-run; 1–10 pasted by 2026-11-21, 11 on 2026-11-22):
@@ -147,6 +150,11 @@ Migrations, in order (all safe to re-run; 1–10 pasted by 2026-11-21, 11 on 202
 10. `20261121120000_e2e_reactions.sql`: encrypted reactions (`chat_reactions`); old `message_reactions` dropped (3c-a)
 11. `20261122120000_e2e_receipts.sql`: encrypted read markers (`chat_receipts`); `messages.delivery_status` + `messages.status` dropped; theme function + message guard updated (3d). **Deploy `sweet-id` BEFORE pasting it.** Deployed + pasted 2026-11-22.
 12. `20261122130000_e2e_key_bundles.sql`: key archive bundles (`chat_key_bundles`), one per chat per pack (3e-c). Pasted 2026-11-22.
+13. `20261127120000_e2e_key_reset.sql`: "Reset my keys" (3e-e): identity generations, `e2e_identity_history`, device-key generation,
+    `e2e_public_keys` + history, `sweet_keys_reset()` (all or nothing). Paste it BEFORE deploying the `sweet-id` that has `keys-reset`.
+15. `20261205120000_e2e_locked_media.sql` (4b, **NOT pasted yet**): private bucket `locked-media` + storage rules (activated members upload, members read, uploader deletes) + unactivated accounts can't send media/locations. Paste BEFORE using the app that sends locked photos.
+14. `20261127130000_drop_unused_columns.sql`: 3f column clean-up (see "Columns to drop"). **Pasted 2026-11-28** (after `sweet-id` was redeployed and the phone had the new app).
+3e-d-2 needed no migration (secrets `SWEET_APP_CERT_SHA256`, test-only `SWEET_ATTEST_TEST_RED`).
 3c-b, 3c-c and 3c-d needed no server change.
 
 Not a migration: `supabase/scripts/wipe_test_data.sql` (one-time wipe, used in 2f; ask before ever running it again).
@@ -161,6 +169,7 @@ Secret: `SWEET_ID_PEPPER`. The owner keeps a private backup. **Never change it**
   `candyMatch.ts` (new-device approval), `recovery.ts`, `security.ts` (PIN, new Candy Key, password change),
   `device.ts` / `localWipe.ts` / `secureStore.ts` / `finishLogin.ts` / `official.ts`
 - `src/components/sweetId/`: every Sweet ID screen and card
+- `src/lib/map/` (Phase 4 A1): `geo.ts` (location format, tests), `render.ts` (drawing), `map.worker.ts` + `mapClient.ts` (background drawing, card pictures, colours from the theme), `sweetLayer.ts` (Leaflet layer), `gps.ts`; UI `components/map/` (`SweetMap`, `LocationCard`, `LocationViewer`) + `LocationPicker.tsx`; data `public/map/` built by `scripts/build-map-data.mjs` (Natural Earth, see FORMATS "Sweet map v1")
 - `src/lib/e2e/` (Phase 3):
   - `keys.ts`: pure key rules (epochs + signed commits, per-device chain, device certificates, lifetimes, cooldowns)
   - `pins.ts`: key pinning (warn if a contact's keys change)
@@ -178,27 +187,39 @@ Secret: `SWEET_ID_PEPPER`. The owner keeps a private backup. **Never change it**
   `hooks/useOfflineSync.ts` (outbox: messages, reactions, deletes), `App.tsx` (wipe keys on background),
   `AuthContext.tsx` (wipe on log out; offline profile fallback), `ActivationReminder.tsx` (3c-d)
 - `supabase/functions/sweet-id/` (`index.ts`, `logic.ts`, `logic.test.ts`), `supabase/functions/send-sweet-push/`
-- Tests: `npm test` (155 pass on 2026-11-26).
+- Tests: `npm test` (273 pass on 2026-12-05).
 - Removed in 2f: the 🧪 test panel (CryptoLab, `VITE_SWEET_DEVTOOLS`) and `UsernameSetup.tsx`.
 
 ## Next steps (in order)
-1. **3e-d** (rooted / modified phone detection + protective mode): **all decisions in PHASE3_PLAN §15.5** (session 7, 2026-11-24/26):
-   Layers 1 + 2 (own checks + hardware key attestation), **no Play Integrity**; 🔴 proven phones are blocked from Candy Key / recovery /
-   Reset my keys; hourly keys saved as `time`; Google's public revocation list fetched by the server only, nothing stored.
-   **Split:** 3e-d-1 (own checks, warning, switch, protective mode) → test → 3e-d-2 (attestation; needs the release signing key, #26).
-   **3e-d-1 ✅ tested 2026-11-26** (all but the hourly-key dashboard check, #27). Owner has made the release key (kept outside the project).
-   **3e-d-2 built 2026-11-26** (PHASE3_PLAN §15.5). Done: `android/keystore.properties` (owner), APK signed "CN=Sweet"
-   (SHA-256 `50f00c401045eb832b639ce063ff67658a74f1e25c77c043bc691a8b4f075f3c`), Redmi reinstalled with it. Real Redmi chain = green (test fixture).
-   **Where we stopped (end of session 7, 2026-11-26) — resume here, in order:**
-   a) owner runs the updated `supabase/scripts/wipe_test_data.sql` (full test wipe, his choice: Candy Keys of old test accounts unknown)
-      + empties the storage buckets + PC site signs out / clear site data;
-   b) owner deploys `sweet-id` and sets secret `SWEET_APP_CERT_SHA256` (value above);
-   c) new account: sign up + activate on the Redmi (write the Candy Key down with the username), then link the PC from the Redmi;
-   d) TESTING.md 3e-d-2 (test switch = secret `SWEET_ATTEST_TEST_RED`, remove after).
-   Lesson: a PC can NOT approve a new sign-in (needs a phone fingerprint) — never promise "re-join from the PC".
-   Unactivated test → OPEN_PROBLEMS #18. Pending from it: #24 (local cache plain on rooted phones), #25 (screenshots), #26 (signing key).
-2. Owner tests waiting: **3e-b** (TESTING.md 3e-b items 1–4), **3e-c** (#23), **Refresh keys** (#21), **3c-d** + every unactivated test (#18), two-device ticks (#17).
-3. **3e-e** (Reset my keys) later, owner's choice; its questions Q-3e-e-1..3 are still open. Then the 3e-b warning-bar test (item 5), then **3f** (finish Phase 3).
-4. Worth doing soon: **#22** (Disk IO warning: ChatList downloads every message), **#16** (phone app doesn't detect offline; also breaks #21 item 5), **#19** (offline-first for older screens).
-5. Pending tests that ride along: #10 (keys after background), #14 + 3c-a/3c-b offline parts (after #14 is fixed).
-6. Then Phase 4 (encrypted media).
+**Where we stopped (end of session 11, 2026-12-05) — resume here:**
+- **Phase 4 Part A done** (A1 map ✅, A2 GIFs: Giphy REMOVED, A3 ✅, A4 calls still to do). **Part B: 4a lock ✅, 4b photos 🧪, 4c voice + documents 🧪, 4d videos + the proper player 🧪** — all built, unit-tested (273 tests) and the player checked in headless Chrome (40 checks). Migration 15 is pasted. **NOT yet tested by the owner on a real chat:** 4b (a bug was found + fixed: 73-character chat ids), 4c, 4d. The checklists are in TESTING.md ("4b", "4c", "4d"). Nothing is installed on the phone yet (new APK needed; Redmi tests pending).
+- **Next, in order:** (1) owner tests 4b → 4c → 4d on the PC and reports; I fix what breaks. (2) **4e** real delete of stored files: **POSTPONED 2026-12-06 (owner will correct the ChatWindow functions first) → OPEN_PROBLEMS #46** (Clear chat #15 is a separate button fix). (3) **4f** (AUDITED 2026-12-06, plan = PHASE4_PLAN section 7, migration draft = `PHASE4F_DRAFT_migration16.sql`, nothing built or pasted; waits for the owner's 4b-4d tests) drop `messages.media_url`, wipe the old plain files (ASK first), docs. (4) **#45 offline saved copies** for videos/voice/documents (owner wants it right after 4e/4f). (5) A4 calls. Then Phase 5.
+- Also pending: **#40 sending is slow** (measure first), #36 online dot review, #38 link preview picture + redeploy `sweet-id`/`send-sweet-push` once, #18 unactivated tests (now includes 4b/4c/4d media buttons), Phase 3 phone tests (#29 first).
+- Rules to keep: **privacy is never compromised** (switch a feature off instead), **"tests pass" is not "it works"** (real-shaped data, trace the real flow, say what was NOT verified), plan first and wait for "go", keep docs current.
+- The PC's Node lives on drive **E:** (it disconnected once this session, see #44).
+
+**Session 11 (2026-12-05):** newest app installed on the Redmi. **GIFs REMOVED (owner chose C):** Giphy's rules (no proxy / no stored copies / direct from phone) + its privacy policy (IP, device ID, search text, cookies, ad tracking, shared with providers) can't fit Sweet's privacy. The proxy code was deleted, the GIF keyboard + GIF Studio were removed, old GIF messages show a placeholder (never loaded). Replacement = own GIF system later (#33, needs a proper plan). New rule: privacy is never compromised (see Working rules). Needs a new APK build to reach the phone. **Part B 4c 🧪 built 2026-12-05 (voice notes + documents locked, same bucket/migration 15; 246 tests; test = TESTING "4c"). Next: 4d (video).** **Part B 4b 🧪 built 2026-12-05 (locked photos: bucket + rules = migration 15 NOT pasted, `mediaFiles.ts`, payload field `m`, `lockedSrc.ts`, cache/viewer/outbox/unactivated rules; 228 tests pass; test = TESTING "4b", needs migration 15). Next: 4c (voice + files).** Part B 4a ✅ built (file lock `src/lib/crypto/media.ts` + `padme.ts`, FORMATS "Media v1", 40 tests, 205 total pass; next 4b = photos + migration 15 + storage rule).** A3 ✅ done (pinned `supabase-js@2.57.4` in sweet-id + send-sweet-push; bolt.new picture removed from index.html; #38). Next: A4 (calls, phone test later), Part B planning (Q4-1…Q4-7), or #36.
+**Where we stopped (end of session 10, 2026-11-28) — resume here:**
+- **The owner has the phone again** (Redmi 13C, adb id 75EQMVFU5L7LINYT). The PC is logged in too.
+- **First thing:** the newest app (with the new-chat fix) is BUILT but NOT installed: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`
+  (warn the owner about the "Install via USB" prompt first). Then the owner closes + reopens Sweet on the device whose first message
+  stayed "Saved" (the outbox only sends on start, #14).
+- Done in session 10: `sweet-id` redeployed + **migration 14 pasted**; **Phase 4 A1 (location + built-in map) ✅ on the phone**
+  (fixes: location permission helper checked the CAMERA; Location-switch-off detection via new native `SweetLocationPlugin`;
+  card fits its bubble); **new-chat first-message bug fixed** (`src/lib/directChat.ts`, member guards in `messages.ts`), see SESSION_LOG.
+- The owner is tired of finding breakage: **verify things yourself first** (code review, tests, the phone over USB) and only ask the
+  owner for checks that truly need a person.
+- **Next (owner to choose):** (a) review the online dot / last seen code myself (#36) and report findings BEFORE changing anything, or
+  (b) Phase 4 **A2** = Sweet's GIF proxy (PHASE4_PLAN 0.3). Then A3 = pin server library versions + remove the bolt.new picture in
+  index.html; A4 = remove Google call servers (owner Q4-A4 = b). Part B questions Q4-1…Q4-7 still open.
+- Still waiting (phone tests): **#29 second "Reset my keys"** (most important Phase 3 test), #10, #17, #21, #23, #27, #28, #30, #31;
+  3f checks only partly re-run (#32). Phase 3 is NOT finished.
+- Owner decisions this session: built-in map stays as it is for now (street maps = own server / country download, later);
+  "Open in my map app" opening Google Maps directly is fine (only one map app).
+- Release key in use (APK "CN=Sweet", SHA-256 `50f00c401045eb832b639ce063ff67658a74f1e25c77c043bc691a8b4f075f3c` = secret
+  `SWEET_APP_CERT_SHA256`). The Redmi is at identity generation 2.
+- Lessons: a PC can NOT approve a new sign-in. SQL goes in the Dashboard SQL Editor, never the terminal. secureStore names ≤ 40 chars.
+  Xiaomi blocks `pm revoke` over adb (permissions are removed by hand). Headless screenshots: the first Vite load can take 40 s.
+4. Pending list items to do soon after Phase 3 (owner decides): **#22** (Disk IO: ChatList downloads every message), **#14** (offline
+   resync), **#15** (Clear chat), **#16** (phone app doesn't detect offline), **#19** (offline-first for older screens).
+5. Then Phase 4 (encrypted media).

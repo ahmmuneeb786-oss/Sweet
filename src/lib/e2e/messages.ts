@@ -8,10 +8,12 @@
 // otherwise re-open the same key for every message) and wiped by
 // wipeAllKeys() on background / App Lock / log out.
 import { supabase } from '../supabase';
+import { isSelfChatId } from '../selfChat';
 import { fromBase64Url, initCrypto, toBase64Url, wipe } from '../crypto';
 import { CHAIN_LIMIT, SendChain, chainMessageKey, chainStart, chainStep, epochNeeded, messageKeyAt } from './keys';
 import { E2eError, createEpoch, deviceSigningKey, latestEpoch, onWipeKeys, openEpochKey, publicKeys, trackChain, type PublicKeys } from './keyring';
-import { lockMessage, signMessage, unlockMessage, verifyMessage, type MessagePayload } from './codec';
+import { lockMessage, signMessage, unlockMessage, verifyMessage, type MediaRef, type MessagePayload } from './codec';
+import { lockedSrc, registerMediaRef } from './lockedSrc';
 import { PROTECTIVE_CHAIN_IDLE_MS, keyTtl, onProtectiveChange, protectiveMode } from './protective';
 
 export const OFFICIAL_CHAT_PREFIX = 'sweet-official-';
@@ -50,8 +52,15 @@ export async function chatMembers(chatId: string, fresh = false): Promise<string
   const { data, error } = await supabase.from('chat_participants').select('user_id').eq('chat_id', chatId).is('left_at', null);
   if (error) throw new E2eError('server', error.message);
   const ids = [...new Set((data ?? []).map((r: { user_id: string }) => r.user_id))].sort();
-  membersCache.set(chatId, { ids, at: Date.now() });
+  // Never remember an incomplete list (e.g. asked while the chat was still
+  // being made): it would make a chat key the other person can't open (2026-11-28).
+  if (membersLookComplete(chatId, ids)) membersCache.set(chatId, { ids, at: Date.now() });
   return ids;
+}
+
+/** Saved Messages has 1 member; every other chat at least 2. */
+function membersLookComplete(chatId: string, ids: string[]): boolean {
+  return isSelfChatId(chatId) ? ids.length >= 1 : ids.length >= 2;
 }
 
 const dirCache = new Map<string, { keys: PublicKeys | null; at: number }>();
@@ -229,11 +238,55 @@ onProtectiveChange((on) => {
   scheduleProtectiveSweep();
 });
 
-async function sendStateFor(me: string, chatId: string, opts: { protective?: boolean } = {}): Promise<SendState> {
-  const members = await chatMembers(chatId);
+/** When this account last did "Reset my keys" on this device (3e-e), or null. */
+export function myResetAt(me: string): number | null {
+  try {
+    const v = Number(localStorage.getItem(`sweet.e2e.resetAt.${me}`));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Thrown by a read-only warm-up when a send would have needed a NEW chat key (never made just for warming up). */
+class WarmUpSkip extends Error {}
+
+const lastWarmUp = new Map<string, number>();
+
+/**
+ * Gets everything a send needs ready BEFORE the user presses send (#40: the first message after a pause or after the
+ * tab was in the background took 0.5 s+ because the members, key directory, newest chat key and its sealed copy were
+ * all fetched one after another at send time). Call it when the user starts typing.
+ *  - READ-ONLY: it never makes a new chat key (idle chats cost nothing, decision 1); if a send would need one it stops.
+ *  - Not in protective mode (rooted phone): there keys are kept short on purpose, so nothing is prepared early.
+ *  - Never throws, never shows anything; at most once per 20 s per chat.
+ */
+export async function warmUpSending(me: string, chatId: string): Promise<void> {
+  try {
+    if (protectiveMode() || chatId.startsWith(OFFICIAL_CHAT_PREFIX) || !navigator.onLine) return;
+    const last = lastWarmUp.get(chatId);
+    if (last && Date.now() - last < 20_000) return;
+    lastWarmUp.set(chatId, Date.now());
+    const state = await chatE2eState(me, chatId); // activation, members, key directory (all cached afterwards)
+    if (state.kind !== 'ready') return;
+    await sendStateFor(me, chatId, { noCreate: true });
+  } catch {
+    /* a warm-up that fails changes nothing: the real send does the work itself */
+  }
+}
+
+async function sendStateFor(me: string, chatId: string, opts: { protective?: boolean; noCreate?: boolean } = {}): Promise<SendState> {
+  let members = await chatMembers(chatId);
+  if (!members.includes(me) || !membersLookComplete(chatId, members)) members = await chatMembers(chatId, true);
+  // Safety: never lock a message for a chat whose members aren't all there yet
+  // (the other person couldn't open it, ever). The send fails cleanly instead.
+  if (!members.includes(me) || !membersLookComplete(chatId, members)) {
+    throw new E2eError('server', 'This chat is still being set up. Try again in a moment.');
+  }
   const now = Date.now();
+  const resetAt = myResetAt(me);
   const cur = sendStates.get(chatId);
-  if (cur && !epochNeeded(cur, members, now, { ...opts, chainUsedUp: cur.chain.exhausted })) return cur;
+  if (cur && !epochNeeded(cur, members, now, { protective: opts.protective, resetAt, chainUsedUp: cur.chain.exhausted })) return cur;
   cur?.chain.destroy();
   sendStates.delete(chatId);
 
@@ -243,7 +296,8 @@ async function sendStateFor(me: string, chatId: string, opts: { protective?: boo
   for (let attempt = 0; attempt < 3; attempt++) {
     const last = await latestEpoch(chatId);
     let from = last ? Number(localStorage.getItem(nKey(chatId, last.epoch, deviceId)) ?? '0') || 0 : 0;
-    const reason = epochNeeded(last, members, now, { ...opts, chainUsedUp: from >= CHAIN_LIMIT });
+    const reason = epochNeeded(last, members, now, { protective: opts.protective, resetAt, chainUsedUp: from >= CHAIN_LIMIT });
+    if (opts.noCreate && (reason || !last)) throw new WarmUpSkip();
     let epoch: number;
     let createdAt: number;
     let key: Uint8Array;
@@ -385,10 +439,21 @@ interface Row {
   key_n?: number | null;
   sig?: string | null;
   file_name?: string | null;
+  media_url?: string | null;
 }
 
 export const UNREADABLE_TEXT = '🔒 This message couldn’t be opened on this device.';
 export const UNVERIFIED_TEXT = '⚠️ This message couldn’t be verified, so it isn’t shown.';
+
+/** A locked file reference becomes a stable local id (media_url) + the reference itself
+ * (media_ref). A reference pointing into ANOTHER chat's folder is ignored: a sender can't
+ * make this chat show a file from somewhere else. */
+export function lockedMediaFields(chatId: string, media: MediaRef | null | undefined): { media_url?: string; media_ref?: MediaRef } {
+  if (!media || media.path.split('/')[0] !== chatId) return {};
+  const src = lockedSrc(media.path);
+  registerMediaRef(src, media);
+  return { media_url: src, media_ref: media };
+}
 
 /** Unlocks every encrypted row (others pass through unchanged). Messages that
  * fail their signature are NOT shown. Never throws. */
@@ -480,6 +545,7 @@ export async function decryptMessages<T extends Row>(me: string, rows: T[]): Pro
         reply_to_id: p.replyToId,
         file_name: p.fileName ?? r.file_name ?? null,
         ...(p.mediaUrl ? { media_url: p.mediaUrl } : {}),
+        ...lockedMediaFields(r.chat_id, p.media),
         e2e: 'ok',
       };
     } catch {
@@ -515,17 +581,16 @@ export async function messageFields(
   if (state.kind === 'me_unactivated' || state.kind === 'plain') {
     if ((payload.content ?? '').length > UNACTIVATED_MAX_CHARS) throw new Error('SWEET_LIMIT_LENGTH: unactivated accounts can send up to 50 characters');
     const plain: Record<string, unknown> = { content: payload.content, type: payload.type, reply_to_id: payload.replyToId };
-    if (payload.mediaUrl) plain.media_url = payload.mediaUrl;
+    if (payload.media) throw new Error('SWEET_NO_MEDIA: activate your account to send photos, files, voice, video or locations');
     return plain;
   }
-  // A link inside the lock (GIF, 3c-c) leaves the readable media_url column empty.
-  const hide = payload.mediaUrl ? { media_url: null } : {};
+  // (No `media_url` is ever written to the server any more: the file reference lives inside the lock, 4f.)
   try {
-    return { ...(await encryptMessage(me, chatId, messageId, payload)), reply_to_id: null, ...hide };
+    return { ...(await encryptMessage(me, chatId, messageId, payload)), reply_to_id: null };
   } catch (e) {
     if (!isStaleKeyError(e)) throw e;
     resetSendState(chatId);
-    return { ...(await encryptMessage(me, chatId, messageId, payload)), reply_to_id: null, ...hide };
+    return { ...(await encryptMessage(me, chatId, messageId, payload)), reply_to_id: null };
   }
 }
 
@@ -536,7 +601,15 @@ export async function writeWithFreshKey<R extends { error: { message?: string } 
   write: (fields: Record<string, unknown>) => PromiseLike<R>,
   chatId: string,
 ): Promise<R> {
-  let res = await write(await build());
+  // Timing switch for OPEN_PROBLEMS #40 (slow sending): set localStorage `sweet.dev.sendTiming` = 1,
+  // then every send prints "lock Xms, server Yms" in the console. Off by default; nothing is sent or stored.
+  const timing = (() => { try { return localStorage.getItem('sweet.dev.sendTiming') === '1'; } catch { return false; } })();
+  const t0 = performance.now();
+  const fields = await build();
+  const t1 = performance.now();
+  let res = await write(fields);
+  const t2 = performance.now();
+  if (timing) console.info(`[Sweet send timing] lock ${Math.round(t1 - t0)} ms, server insert ${Math.round(t2 - t1)} ms`);
   if (res.error && isStaleKeyError(res.error)) {
     resetSendState(chatId);
     res = await write(await build());

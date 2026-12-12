@@ -13,7 +13,6 @@ interface Profile {
   bio: string;
   avatar_url: string | null;
   last_seen: string;
-  is_online: boolean;
   created_at: string;
 }
 
@@ -80,7 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // time, which had its own knock-on re-render effects.
       if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
         loadProfile(session.user.id);
-        updateOnlineStatus(true);
+        touchLastSeen();
       } else {
         // A no-op event (e.g. TOKEN_REFRESHED) for an already-known session —
         // nothing changed, so make sure we're not left stuck on `loading`.
@@ -100,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user?.id) return;
     const onReconnect = () => {
       loadProfile(user.id);
-      updateOnlineStatus(true);
+      touchLastSeen();
     };
     window.addEventListener('online', onReconnect);
     return () => window.removeEventListener('online', onReconnect);
@@ -135,7 +134,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             bio: cached.bio ?? '',
             avatar_url: cached.avatar_url,
             last_seen: cached.cached_at,
-            is_online: false,
             created_at: cached.created_at ?? cached.cached_at,
           });
         }
@@ -147,28 +145,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  async function updateOnlineStatus(isOnline: boolean) {
+  async function touchLastSeen() {
     if (!user) return;
 
     try {
-      // We still update the DB so we know the LAST time they were seen
-      // but we don't rely on this for the "Green Dot" anymore
+      // Only `last_seen` ("last seen X ago"). The green dot comes from realtime
+      // presence (usePresence); `profiles.is_online` was dropped (3f).
       await supabase
         .from('profiles')
         .update({
-          is_online: isOnline,
           last_seen: new Date().toISOString()
         })
         .eq('id', user.id);
     } catch (error) {
-      console.error('Error updating online status:', error);
+      console.error('Error updating last seen:', error);
     }
   }
 
 
   async function signOut() {
     if (user) {
-      await updateOnlineStatus(false);
+      await touchLastSeen();
       // While still signed in (the RPC needs the session): stop this device
       // getting this account's notifications after sign-out.
       await PermissionManager.forgetDeviceOnServer();

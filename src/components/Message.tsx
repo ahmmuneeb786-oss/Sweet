@@ -8,6 +8,11 @@ import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
 import { amIActivated } from '../lib/e2e/messages';
+import { isLockedSrc, registerMediaRef } from '../lib/e2e/lockedSrc';
+import { downloadAndUnlock, previewDataUrl, safeDownloadName } from '../lib/e2e/mediaFiles';
+import { formatBytes } from '../lib/storage/forecast';
+import { VideoBubble } from './video/VideoBubble';
+import type { MediaRef } from '../lib/e2e/codec';
 import { setMyReaction } from '../lib/e2e/reactions';
 import { E2eError } from '../lib/e2e/keyring';
 import { queueDeleteForEveryone } from '../hooks/useOfflineSync';
@@ -15,6 +20,8 @@ import { useNotify } from '../contexts/NotificationContext';
 import { usePerformance } from '../contexts/PerformanceContext';
 import { formatMessagePreview } from '../lib/messagePreview';
 import { ChatImage } from './ChatImage';
+import { LocationCard } from './map/LocationCard';
+import { locationOf, type GeoPoint } from '../lib/map/geo';
 import { isPrivateMediaUrl, openMediaInNewTab, resolveMediaUrl } from '../lib/signedMedia';
 
 export interface Reaction {
@@ -35,6 +42,9 @@ interface MessageData {
   content: string | null;
   type: string;
   media_url: string | null;
+  /** A locked photo's reference (Phase 4 4b): its key and the blurred preview. */
+  media_ref?: MediaRef | null;
+  file_name?: string | null;
   is_edited: boolean;
   is_deleted: boolean;
   created_at: string;
@@ -72,6 +82,8 @@ interface MessageProps {
   currentUserId?: string;
   /** Opens the shared full-screen gallery viewer, browsable across every image/gif in this chat */
   onViewMedia?: (messageId: string) => void;
+  /** Opens the full-screen location view (Phase 4 A1). name = the sender, null = me. */
+  onViewLocation?: (point: GeoPoint, senderName: string | null) => void;
   /** Reaction data fed down from ChatWindow's centralized subscription */
   initialDbReactions?: Reaction[];
   initialUserMap?: Record<string, string>;
@@ -97,6 +109,7 @@ function MessageComponent({
   showUnreadDivider,
   currentUserId,
   onViewMedia,
+  onViewLocation,
   showDateSeparator,
   initialDbReactions = EMPTY_REACTIONS,
   initialUserMap = EMPTY_USER_MAP,
@@ -104,6 +117,8 @@ function MessageComponent({
   const { user } = useAuth();
   const { showInfo, showError } = useNotify();
   const { isLowPerfMode } = usePerformance();
+  // A location message (new type, or the exact old Google-link format). Phase 4 A1.
+  const location = message.is_deleted ? null : locationOf(message);
   const [showMenu, setShowMenu] = useState(false);
   const [menuDirection, setMenuDirection] = useState<'up' | 'down'>('down');
   // Height cap for the menu so it can never run off the top/bottom edge — set
@@ -131,10 +146,33 @@ function MessageComponent({
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
+  // A locked photo read from the local copy of the chat: tell the cache how to open it again.
+  if (message.media_url && message.media_ref) registerMediaRef(message.media_url, message.media_ref);
   // Voice notes live in a private bucket: play them from a signed URL.
+  const lockedVoice = message.type === 'voice' && isLockedSrc(message.media_url);
   const [audioSrc, setAudioSrc] = useState<string | undefined>(() =>
-    message.media_url && !isPrivateMediaUrl(message.media_url) ? message.media_url : undefined
+    message.media_url && !isPrivateMediaUrl(message.media_url) && !isLockedSrc(message.media_url) ? message.media_url : undefined
   );
+  // A locked voice note (Phase 4 4c): downloaded and opened the first time it is played, kept only in memory.
+  const [voiceFailed, setVoiceFailed] = useState(false);
+  const voiceUrlRef = useRef<Promise<string> | null>(null);
+  const voiceBlobUrlRef = useRef<string | null>(null);
+  function lockedVoiceUrl(): Promise<string> {
+    if (!voiceUrlRef.current) {
+      const ref = message.media_ref;
+      voiceUrlRef.current = (async () => {
+        if (!ref) throw new Error('no key for this voice note');
+        const url = URL.createObjectURL(await downloadAndUnlock(ref, { yieldEvery: 8 }));
+        voiceBlobUrlRef.current = url;
+        return url;
+      })();
+      voiceUrlRef.current.catch(() => { voiceUrlRef.current = null; });
+    }
+    return voiceUrlRef.current;
+  }
+  useEffect(() => () => {
+    if (voiceBlobUrlRef.current) URL.revokeObjectURL(voiceBlobUrlRef.current);
+  }, []);
   const audioRetriedRef = useRef(false);
   useEffect(() => {
     if (message.type !== 'voice' || !message.media_url || !isPrivateMediaUrl(message.media_url)) return;
@@ -142,6 +180,26 @@ function MessageComponent({
     resolveMediaUrl(message.media_url).then((u) => { if (!cancelled) setAudioSrc(u); });
     return () => { cancelled = true; };
   }, [message.type, message.media_url]);
+  const [docState, setDocState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  async function saveLockedDocument() {
+    const ref = message.media_ref;
+    if (!ref || docState === 'loading') { if (!ref) setDocState('failed'); return; }
+    setDocState('loading');
+    try {
+      const file = await downloadAndUnlock(ref, { yieldEvery: 8 });
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = safeDownloadName(message.content || message.file_name || '', ref.mime);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setDocState('idle');
+    } catch {
+      setDocState('failed');
+    }
+  }
   const [waveform, setWaveform] = useState<number[]>([]);
   const lastActionTime = useRef<number>(0);
 
@@ -163,7 +221,7 @@ function MessageComponent({
     if (waveform.length > 0 || message.type !== 'voice' || !message.media_url) return;
     try {
       const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const response = await fetch(await resolveMediaUrl(message.media_url));
+      const response = await fetch(lockedVoice ? await lockedVoiceUrl() : await resolveMediaUrl(message.media_url));
       const data = await response.arrayBuffer();
       const buffer = await audioContext.decodeAudioData(data);
       const rawData = buffer.getChannelData(0);
@@ -331,10 +389,11 @@ function MessageComponent({
     }
   }
 
-  // Only plain text messages are editable — not media, and not a location
-  // (which is stored as a text row whose content is a maps URL).
+  // Only plain text messages are editable: not media, and not a location
+  // (old ones are text rows in the exact old Google-link format; any other
+  // text that merely mentions "maps" IS editable).
   const isEditableText =
-    message.type === 'text' && !!message.content && !message.content.includes('maps');
+    message.type === 'text' && !!message.content && !location;
 
   const unreadDivider = showUnreadDivider ? (
     <div className="flex items-center gap-2 my-3 w-full px-2 animate-in fade-in duration-300">
@@ -563,24 +622,10 @@ function MessageComponent({
                 </button>
               )}
 
-              {message.type === 'gif' && message.media_url ? (
-                <div
-                  className="-mx-5 -my-3 overflow-hidden rounded-[28px] relative cursor-pointer"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onViewMedia?.(message.id);
-                  }}
-                >
-                  <ChatImage
-                    src={message.media_url}
-                    alt="GIF"
-                    className="max-h-64 w-full object-cover"
-                    placeholderClassName="h-40 w-56"
-                  />
-                  <span className="absolute top-2 left-2 px-1.5 py-0.5 bg-black/60 rounded-md text-white text-[9px] font-black uppercase tracking-widest">
-                    Gif
-                  </span>
-                </div>
+              {message.type === 'gif' ? (
+                // GIFs are switched off (privacy rule: nothing may contact an outside company).
+                // Old GIF messages are never loaded from their website.
+                <p className="text-sm font-bold opacity-80">🎞️ GIF (GIFs are paused until Sweet's private GIF system is ready)</p>
               ) : message.type === 'image' && message.media_url ? (
                 <div
                   className="-mx-5 -my-3 overflow-hidden rounded-[28px] relative transition-all duration-300 active:scale-95"
@@ -597,6 +642,7 @@ function MessageComponent({
                     alt="Shared"
                     className="max-h-80 w-full object-cover transition-transform duration-700 group-hover:scale-110"
                     placeholderClassName="h-56 w-56"
+                    preview={previewDataUrl(message.media_ref?.preview)}
                   />
                   <div className="absolute inset-0 bg-th-primary/0 group-hover:bg-th-primary/10 transition-colors duration-300 flex items-center justify-center">
                     <span className="opacity-0 group-hover:opacity-100 scale-50 group-hover:scale-100 transition-all duration-500 text-white drop-shadow-md font-bold text-xs uppercase tracking-widest bg-black/20 px-3 py-1 rounded-full backdrop-blur-sm">
@@ -611,13 +657,21 @@ function MessageComponent({
                     </div>
                   )}
                 </div>
+              ) : message.type === 'video' && (message.media_url || message.media_ref) ? (
+                <VideoBubble messageId={message.id} mediaUrl={message.media_url} mediaRef={message.media_ref} />
               ) : (message.type === 'file' || message.type === 'doc') ? (
                 <a
-                  href={message.media_url || '#'}
+                  href={message.media_url && !isLockedSrc(message.media_url) ? message.media_url : '#'}
                   target="_blank"
                   rel="noopener noreferrer"
                   // Documents are private: open them through a signed URL.
                   onClick={(e) => {
+                    // A locked document (also one just sent from this phone, which has no stored link yet).
+                    if (message.media_ref && (!message.media_url || isLockedSrc(message.media_url))) {
+                      e.preventDefault();
+                      void saveLockedDocument();
+                      return;
+                    }
                     if (!message.media_url) return;
                     e.preventDefault();
                     openMediaInNewTab(message.media_url);
@@ -632,60 +686,16 @@ function MessageComponent({
                   </div>
                   <div className="flex flex-col text-left">
                     <span className="font-bold text-sm truncate w-32">{message.content || 'Our_Memory.pdf'}</span>
-                    <span className="text-[10px] opacity-70">Shared with love • Tap to open</span>
+                    <span className="text-[10px] opacity-70">
+                      {docState === 'loading' ? 'Opening the lock…'
+                        : docState === 'failed' ? 'Couldn’t open this file. Tap to try again'
+                        : message.media_ref ? `${formatBytes(message.media_ref.size)} • Tap to save`
+                        : 'Shared with love • Tap to open'}
+                    </span>
                   </div>
                 </a>
-              ) : (message.type === 'location' || (message.content && message.content.includes('maps'))) ? (
-                (() => {
-                  const coordsMatch = message.content?.match(/([-.\d]+),([-.\d]+)/);
-                  const lat = coordsMatch?.[1];
-                  const lng = coordsMatch?.[2];
-                  const mapPreviewUrl = lat && lng
-                    ? `https://static-maps.yandex.ru/1.x/?lang=en_US&ll=${lng},${lat}&z=14&l=map&size=450,300`
-                    : null;
-
-                  return (
-                    <div className="flex flex-col w-full min-w-[220px] max-w-[280px] -mx-4 -my-2 overflow-hidden rounded-[24px] shadow-sm">
-                      <div className="h-36 w-full relative overflow-hidden border-b border-white/20" style={{ isolation: 'isolate' }}>
-                        {mapPreviewUrl ? (
-                          <img
-                            src={mapPreviewUrl}
-                            alt="Map"
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover transform-gpu transition-transform duration-700 hover:scale-105"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-th-primary/10 flex items-center justify-center">
-                            <Heart className="w-8 h-8 text-th-primary/50 animate-pulse" fill="currentColor" />
-                          </div>
-                        )}
-                        <div className="absolute bottom-2 left-2 right-2 bg-th-card/80 backdrop-blur-md py-1 px-2 rounded-lg text-[9px] text-center font-black text-th-link uppercase tracking-widest shadow-sm border border-white/40">
-                          {isOwn ? "Sweet Spot 📍" : "Sweet Spot 📍"}
-                        </div>
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none drop-shadow-lg">
-                          <Heart className="w-7 h-7 text-th-primary animate-bounce" fill="currentColor" />
-                        </div>
-                      </div>
-                      <div className={`p-2.5 ${isOwn ? 'bg-th-on-bubble-mine/10' : 'bg-th-primary/5'}`}>
-                        <button
-                          onClick={() => {
-                            const urlMatch = message.content?.match(/https?:\/\/[^\s]+/);
-                            const finalUrl = urlMatch ? urlMatch[0] : `https://www.google.com/maps?q=${lat},${lng}`;
-                            window.open(finalUrl, '_blank');
-                          }}
-                          className={`w-full py-2.5 rounded-xl font-black text-[10px] uppercase tracking-[2px] transition-all active:scale-95 shadow-md
-                            ${isOwn
-                              ? 'bg-th-on-bubble-mine text-th-bubble-mine-to hover:shadow-lg'
-                              : 'bg-th-primary text-th-on-primary hover:opacity-90'
-                            }`}
-                        >
-                          Open in Maps
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()
+              ) : location ? (
+                <LocationCard point={location} isOwn={isOwn} onOpen={() => onViewLocation?.(location, isOwn ? null : message.profiles?.display_name ?? null)} />
               ) : message.type === 'voice' && message.media_url ? (
                 <div className="flex flex-col gap-2 py-2 w-full min-w-[200px] xs:min-w-[240px]">
                   <div className="flex items-center gap-3">
@@ -700,12 +710,14 @@ function MessageComponent({
                           if (el.getAttribute('src')) {
                             el.play().catch(() => {});
                           } else if (message.media_url) {
-                            // Signed URL not ready yet — fetch it, then play.
-                            resolveMediaUrl(message.media_url).then((u) => {
+                            // Signed URL not ready yet (or a locked voice note that still has to be downloaded and
+                            // opened) — get it, then play.
+                            (lockedVoice ? lockedVoiceUrl() : resolveMediaUrl(message.media_url)).then((u) => {
+                              setVoiceFailed(false);
                               setAudioSrc(u);
                               el.src = u;
                               el.play().catch(() => {});
-                            });
+                            }).catch(() => setVoiceFailed(true));
                           }
                         }
                       }}
@@ -745,10 +757,10 @@ function MessageComponent({
                   </div>
                   <div className="flex justify-between items-center w-full px-0 mt-0.5">
                     <span className={`text-[8px] font-black uppercase tracking-widest opacity-70 ${isOwn ? 'text-th-on-bubble-mine' : 'text-th-link'}`}>
-                      {isPlaying ? 'Listening' : 'Voice Note'}
+                      {voiceFailed ? 'Voice note unavailable' : isPlaying ? 'Listening' : 'Voice Note'}
                     </span>
                     <span className={`text-[10px] font-mono font-bold ${isOwn ? 'text-th-on-bubble-mine' : 'text-th-on-bubble-theirs'}`}>
-                      {formatAudioTime(isPlaying ? currentTime : duration)}
+                      {formatAudioTime(isPlaying ? currentTime : (duration || message.media_ref?.duration || 0))}
                     </span>
                   </div>
                   <audio

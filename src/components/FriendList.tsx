@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { OFFICIAL_ID } from '../lib/sweetId/official';
-import { X, Search, UserPlus, Check, X as XIcon, MessageCircle, Inbox, Users, Heart, SearchX } from 'lucide-react';
+import { X, Search, UserPlus, Check, X as XIcon, MessageCircle, Inbox, Users, Heart, SearchX, Loader2 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
@@ -9,6 +9,7 @@ import { useConfirm } from '../contexts/ConfirmContext';
 import { usePresence } from '../hooks/usePresence';
 import { OfflineBadge } from './OfflineBadge';
 import { selfChatId } from '../lib/selfChat';
+import { directChatId, ensureDirectChat } from '../lib/directChat';
 
 interface FriendListProps {
   theme: 'light' | 'dark' | 'sweet';
@@ -24,7 +25,6 @@ interface Friend {
   username: string;
   display_name: string;
   avatar_url: string | null;
-  is_online: boolean;
   last_seen: string;
 }
 
@@ -82,6 +82,8 @@ function EmptyState({
 export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'friends' }: FriendListProps) {
   const { user } = useAuth();
   const { showSuccess, showError } = useNotify();
+  // Friend whose chat is being made on the server right now (button spinner).
+  const [openingChatWith, setOpeningChatWith] = useState<string | null>(null);
   const confirm = useConfirm();
   const { isOnline } = usePresence(user?.id);
   const [activeTab, setActiveTab] = useState<'friends' | 'requests' | 'search'>(initialTab);
@@ -124,7 +126,6 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
               username: p.username,
               display_name: p.display_name,
               avatar_url: p.avatar_url,
-              is_online: false, // Default to offline when device is offline
               last_seen: new Date().toISOString()
             }))
         );
@@ -141,7 +142,6 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
               username,
               display_name,
               avatar_url,
-              is_online,
               last_seen
             )
           `)
@@ -220,7 +220,7 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('id, username, display_name, avatar_url, is_online, last_seen')
+        .select('id, username, display_name, avatar_url, last_seen')
         .ilike('username', `%${searchQuery}%`)
         .neq('id', user.id)
         .neq('id', OFFICIAL_ID) // the official Sweet account can't be added
@@ -329,14 +329,27 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
     return friends.some(f => f.id === userId);
   }
 
+  // Opens the chat with a friend. Online, the chat (and both people in it) is
+  // made on the server FIRST and only then opened: a first message sent into a
+  // chat the server didn't know yet used to fail and sit as "Saved" (2026-11-28).
+  // Offline, it opens from this device's copy (messages wait in the outbox).
   async function handleStartChat(friendId: string) {
-  if (!user) return;
-
-  const sortedIds = [user.id, friendId].sort();
-  const consistentRoomId = `${sortedIds[0]}_${sortedIds[1]}`;
-
-  try {
+    if (!user || openingChatWith) return;
+    const consistentRoomId = directChatId(user.id, friendId);
     const targetFriend = friends.find(f => f.id === friendId);
+
+    if (navigator.onLine) {
+      setOpeningChatWith(friendId);
+      try {
+        await ensureDirectChat(user.id, friendId);
+      } catch (err) {
+        console.warn('Could not create the chat on the server:', err);
+        setOpeningChatWith(null);
+        showError('Couldn’t open the chat. Check your internet and try again.');
+        return;
+      }
+      setOpeningChatWith(null);
+    }
 
     const existingRow = await localDB.chats.get(consistentRoomId);
     await localDB.upsertChat({
@@ -345,7 +358,6 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
       type: 'direct',
       name: targetFriend?.display_name || 'Direct Chat',
       avatar_url: targetFriend?.avatar_url || null,
-      theme: existingRow?.theme ?? 'sweet',
       ...(existingRow?.last_message_time
         ? {}
         : { last_message_content: "No messages yet... 👋", last_message_time: new Date().toISOString() }),
@@ -356,30 +368,8 @@ export function FriendList({ theme, onClose, setActiveChatId, initialTab = 'frie
     });
 
     setActiveChatId(consistentRoomId);
-
-    if (navigator.onLine) {
-      const { data: existingChat } = await supabase
-        .from('chats')
-        .select('id')
-        .eq('id', consistentRoomId)
-        .maybeSingle();
-
-      if (!existingChat) {
-        const { error: chatError } = await supabase
-          .from('chats')
-          .insert({ id: consistentRoomId, type: 'direct', theme: 'sweet' });
-        if (chatError) throw chatError;
-
-        await supabase.from('chat_participants').insert([
-          { chat_id: consistentRoomId, user_id: user.id },
-          { chat_id: consistentRoomId, user_id: friendId }
-        ]);
-      }
-    }
-  } catch (err: any) {
-    console.warn("Background server syncing failed, continuing on local offline cache:", err);
+    onClose();
   }
-}
 
 // Opens the exact same chat the chat list shows as "Saved Messages" — it
 // only navigates. Creating/repairing the chat is ChatWindow's job (via
@@ -542,15 +532,16 @@ function handleOpenSavedMessages() {
 
                         <div className="flex gap-2">
                           <button
-                            onClick={() => {
-                              handleStartChat(friend.id);
-                              onClose();
-                            }}
-                            className={`p-2 rounded-full transition-colors ${
+                            onClick={() => void handleStartChat(friend.id)}
+                            disabled={openingChatWith !== null}
+                            aria-label={openingChatWith === friend.id ? 'Opening chat…' : `Chat with ${friend.display_name}`}
+                            className={`p-2 rounded-full transition-colors disabled:opacity-60 ${
                               'bg-th-primary text-th-on-primary hover:opacity-90'
                             }`}
                           >
-                            <MessageCircle className="w-4 h-4" />
+                            {openingChatWith === friend.id
+                              ? <Loader2 className="w-4 h-4 animate-spin" />
+                              : <MessageCircle className="w-4 h-4" />}
                           </button>
 
                           <button

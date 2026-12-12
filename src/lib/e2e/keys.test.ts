@@ -206,6 +206,12 @@ describe('when a fresh key is due', () => {
     expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS + 1 }, [ALI, SARA], now, { protective: true })).toBe(null);
     expect(epochNeeded({ ...cur, createdAt: now - PROTECTIVE_EPOCH_LIFETIME_MS }, [ALI, SARA], now)).toBe(null);
     expect(epochNeeded(cur, [ALI, SARA], now, { chainUsedUp: true })).toBe('time');
+    // Reset my keys (3e-e): keys made before my reset are replaced on my next send; later ones are kept
+    expect(epochNeeded(cur, [ALI, SARA], now, { resetAt: cur.createdAt + 1 })).toBe('reset');
+    expect(epochNeeded(cur, [ALI, SARA], now, { resetAt: cur.createdAt })).toBe(null);
+    expect(epochNeeded(cur, [ALI, SARA], now, { resetAt: null })).toBe(null);
+    // a member change still wins (it also needs a fresh key)
+    expect(epochNeeded(cur, [ALI], now, { resetAt: cur.createdAt + 1 })).toBe('member');
   });
 
   it('cooldowns: refresh 1 h, reset 72 h', () => {

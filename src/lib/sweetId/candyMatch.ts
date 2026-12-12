@@ -32,6 +32,7 @@ import {
 import { approvalMessage, candiesFor, candyCommit, sha256, NONCE_BYTES } from '../../../supabase/functions/sweet-id/logic';
 import { call, resetPassword, type SweetSession } from './client';
 import { loadArkFromDevice, openIdentitySecrets, saveArkOnDevice } from './accountKeys';
+import { wipeGens } from '../e2e/identityGen';
 import { storeSecret, loadSecret, forgetSecret } from './secureStore';
 import { biometricSign, biometricSupported } from '../native/biometric';
 import { deviceRecordForUser } from './device';
@@ -285,7 +286,7 @@ export async function loadDeviceRequest(accessToken: string, userId: string, req
       } catch {
         base.name = null; // couldn't open: never show server-made text
       } finally {
-        wipe(id.signSeed, id.hybrid.x25519, id.hybrid.mlkemSeed);
+        wipeGens(id.all); // every generation (3e-e)
       }
     }
     // Candies only once the device revealed AND its reveal matches its earlier commit

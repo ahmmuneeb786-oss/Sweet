@@ -47,7 +47,7 @@ export async function pinKeyFor(pin: string, paramsB64: string): Promise<string>
 }
 
 /** A fresh one-time challenge signed by THIS phone's fingerprint for one action. */
-async function signAction(accessToken: string, userId: string, purpose: string, detail: Uint8Array, prompt: { title: string; subtitle: string }) {
+export async function signAction(accessToken: string, userId: string, purpose: string, detail: Uint8Array, prompt: { title: string; subtitle: string }) {
   const rec = deviceRecordForUser(userId);
   if (!rec?.alias) throw new Error('Use your phone (the one with your fingerprint) for this.');
   const ch = await call<{ challengeId: string; challenge: string }>('device-challenge', {}, accessToken);

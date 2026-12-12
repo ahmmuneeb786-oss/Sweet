@@ -5,6 +5,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { ShieldAlert, ShieldCheck, ShieldX, Clock } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { cancelRecovery, getRecovery } from '../../lib/sweetId/client';
+import { biometricSupported } from '../../lib/native/biometric';
+import { deviceRecordForUser } from '../../lib/sweetId/device';
+import { useAuth } from '../../contexts/AuthContext';
+import { ResetKeysFlow } from './ResetKeysFlow';
 
 type Info = Awaited<ReturnType<typeof getRecovery>>;
 
@@ -17,6 +21,25 @@ export function RecoveryAlertCard({ recoveryId }: { recoveryId: string }) {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const { user } = useAuth();
+  const onPhone = !!user && biometricSupported() && !!deviceRecordForUser(user.id)?.alias;
+
+  // Owner 3a: when someone used your Candy Key, "Reset my keys" is the recommended
+  // next step (new Candy Key + new keys; it also cancels a waiting recovery). Never automatic.
+  const resetOffer = (
+    <>
+      <button
+        className="w-full py-2.5 rounded-xl text-sm font-semibold border border-th-danger text-th-danger disabled:opacity-50"
+        disabled={!onPhone}
+        onClick={() => setResetting(true)}
+      >
+        Reset my keys (recommended)
+      </button>
+      {!onPhone && <p className="text-xs opacity-70">Do this on your phone: Settings → Account → Reset my keys.</p>}
+      {resetting && user && <ResetKeysFlow userId={user.id} onClose={() => { setResetting(false); void load(); }} />}
+    </>
+  );
 
   const load = useCallback(async () => {
     try {
@@ -53,7 +76,8 @@ export function RecoveryAlertCard({ recoveryId }: { recoveryId: string }) {
     return (
       <div className="w-full space-y-1">
         <div className="flex items-center gap-2 font-semibold text-sm"><ShieldCheck className="w-5 h-5 text-green-500" /> Recovery cancelled</div>
-        <p className="text-sm opacity-80">Nobody got in. If it wasn’t you, someone has your Candy Key: make a new one now in Settings → Account Settings → Make a new Candy Key.</p>
+        <p className="text-sm opacity-80">Nobody got in. If it wasn’t you, someone has your Candy Key: reset your keys now (you get a new Candy Key too).</p>
+        {resetOffer}
       </div>
     );
   }
@@ -98,6 +122,8 @@ export function RecoveryAlertCard({ recoveryId }: { recoveryId: string }) {
           </button>
         </div>
       )}
+      <p className="text-xs opacity-70">Resetting your keys also stops this recovery: the Candy Key it uses stops working.</p>
+      {resetOffer}
       {error && <p className="text-xs text-red-600">{error}</p>}
     </div>
   );

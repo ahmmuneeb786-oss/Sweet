@@ -62,8 +62,9 @@ export function RecoveryWaiting({ state, onExit }: { state: RecoveryState; onExi
   const remaining = p.status === 'waiting' ? left(p.readyAt) : null;
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
-      <div className="w-full max-w-md px-4 py-8">
+    <div className="fixed inset-0 z-[90] flex justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
+      {/* my-auto: centred when it fits, scrolls from the top when taller than the screen (never cut off) */}
+      <div className="w-full max-w-md px-4 py-8 my-auto">
         <div className={`rounded-3xl shadow-2xl p-6 space-y-5 bg-th-card/95 text-th-ink border border-th-border text-center ${isLowPerfMode ? '' : 'backdrop-blur-sm'}`}>
           {(p.status === 'waiting' || p.status === 'done') && (
             <>

@@ -21,7 +21,6 @@ interface OldRow {
   type: string;
   reply_to_id: string | null;
   file_name: string | null;
-  media_url: string | null;
 }
 
 const idle = () =>
@@ -46,7 +45,7 @@ export async function relockMyOldMessages(me: string, opts: { justActivated?: bo
     for (let round = 0; round < 50; round++) {
       let q = supabase
         .from('messages')
-        .select('id, chat_id, content, type, reply_to_id, file_name, media_url')
+        .select('id, chat_id, content, type, reply_to_id, file_name')
         .eq('sender_id', me)
         .is('enc', null)
         .eq('is_deleted', false)
@@ -73,7 +72,7 @@ export async function relockMyOldMessages(me: string, opts: { justActivated?: bo
             content: r.content,
             replyToId: r.reply_to_id,
             fileName: r.file_name,
-            mediaUrl: r.type === 'gif' ? r.media_url : null,
+            mediaUrl: null, // GIFs are gone; unactivated accounts can't send media (the server column is going away, 4f)
           });
           // .is('enc', null): never overwrite a row another of my devices just locked.
           const { error: e2 } = await supabase.from('messages').update(fields).eq('id', r.id).eq('sender_id', me).is('enc', null);

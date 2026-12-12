@@ -138,8 +138,9 @@ export function ActivationFlow({ userId, username, daysLeft, onDone, onClose }: 
   const secondary = 'w-full py-3 px-4 font-medium rounded-xl bg-th-secondary text-th-ink';
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
-      <div className="w-full max-w-md px-4 py-8">
+    <div className="fixed inset-0 z-[90] flex justify-center bg-gradient-to-br from-th-bg via-th-panel to-th-secondary overflow-y-auto">
+      {/* my-auto: centred when it fits, scrolls from the top when taller than the screen (never cut off) */}
+      <div className="w-full max-w-md px-4 py-8 my-auto">
         <div className={card}>
           {step !== 'saving' && step !== 'done' && (
             <div className="flex justify-end -mb-3">

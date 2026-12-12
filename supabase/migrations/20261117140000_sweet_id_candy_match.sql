@@ -55,8 +55,8 @@ REVOKE ALL ON FUNCTION public.sweet_revoke_session(uuid) FROM PUBLIC, anon, auth
 -- ---- The official Sweet account -------------------------------------------
 -- A profile only (no login exists for it). Its username has a dot, which
 -- normal usernames can't contain, so nobody can register a look-alike.
-INSERT INTO public.profiles (id, username, display_name, bio, is_online)
-VALUES ('00000000-0000-4000-8000-00000000c0de', 'sweet.official', 'Sweet', 'Official Sweet account. Security messages only.', false)
+INSERT INTO public.profiles (id, username, display_name, bio)
+VALUES ('00000000-0000-4000-8000-00000000c0de', 'sweet.official', 'Sweet', 'Official Sweet account. Security messages only.')
 ON CONFLICT (id) DO NOTHING;
 
 -- Nobody writes into an official chat except the official account

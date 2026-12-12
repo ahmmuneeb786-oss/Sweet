@@ -31,7 +31,6 @@ export type Database = {
           bio: string;
           avatar_url: string | null;
           last_seen: string;
-          is_online: boolean;
           created_at: string;
           updated_at: string;
         };
@@ -46,7 +45,6 @@ export type Database = {
           avatar_url: string | null;
           description: string | null;
           created_by: string | null;
-          theme: 'love' | 'best_friend' | 'friend' | 'default';
           wallpaper: string | null;
           /** "Both of us" chat theme — see src/theme/store.ts ChatTheme. */
           shared_theme: unknown | null;
@@ -63,7 +61,6 @@ export type Database = {
           sender_id: string;
           content: string | null;
           type: 'text' | 'image' | 'video' | 'voice' | 'video_note' | 'file' | 'gif' | 'theme_change';
-          media_url: string | null;
           media_thumbnail: string | null;
           file_name: string | null;
           file_size: number | null;

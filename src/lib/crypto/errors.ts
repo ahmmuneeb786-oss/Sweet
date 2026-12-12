@@ -7,7 +7,8 @@ export type CryptoErrorCode =
   | 'BAD_FORMAT' // the bytes are not a Sweet envelope / key
   | 'UNSUPPORTED_VERSION' // a newer (or unknown) format: never guess, refuse
   | 'DECRYPT_FAILED' // wrong key, wrong place (context) or tampered data
-  | 'WEAK_PARAMS'; // Argon2 settings outside the allowed range
+  | 'WEAK_PARAMS' // Argon2 settings outside the allowed range
+  | 'MEDIA_CORRUPT'; // a locked file was changed, cut, extended, swapped, or is the wrong key/chat/file
 
 export class CryptoError extends Error {
   readonly code: CryptoErrorCode;

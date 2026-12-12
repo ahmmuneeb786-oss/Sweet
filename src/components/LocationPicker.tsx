@@ -1,136 +1,139 @@
-import { useState, useEffect } from 'react';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
-import L from 'leaflet';
-import { MapPin, X, Loader2 } from 'lucide-react';
-import { PermissionManager } from '../services/PermissionManager'; // 🌟 Links into your updated manager file
-
-// Custom HTML/Tailwind styling for the marker pin wrapper layout
-const sweetIcon = L.divIcon({
-  className: 'custom-pin',
-  html: `
-    <div class="relative flex items-center justify-center">
-      <div class="absolute w-10 h-10 bg-th-primary/30 rounded-full animate-ping"></div>
-      <div class="relative bg-th-card p-1 rounded-full shadow-lg border-2 border-th-primary">
-        <div class="bg-th-primary rounded-full p-2 text-th-on-primary flex items-center justify-center">
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
-            <circle cx="12" cy="10" r="3"></circle>
-          </svg>
-        </div>
-      </div>
-    </div>
-  `,
-  iconSize: [40, 40],
-  iconAnchor: [20, 20]
-});
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MapPin, X, Loader2, LocateFixed, AlertCircle } from 'lucide-react';
+import { usePerformance } from '../contexts/PerformanceContext';
+import { SweetMap, type SweetMapHandle } from './map/SweetMap';
+import { currentPoint, GpsError, GPS_PROBLEM_TEXT, type GpsProblem } from '../lib/map/gps';
+import { openLocationSettings } from '../lib/native/location';
+import { formatCoords, type GeoPoint } from '../lib/map/geo';
 
 interface LocationPickerProps {
-  onSelect: (lat: number, lng: number) => void;
+  onSelect: (point: GeoPoint) => void;
   onCancel: () => void;
 }
 
+const WORLD: GeoPoint = { lat: 20, lng: 0 };
+
+/**
+ * Pick a spot to send (Phase 4 Part A, step A1). Uses Sweet's own built-in map
+ * (no OpenStreetMap / Google): nobody outside learns which area is looked at.
+ * Starts at the whole world and moves to your GPS position when it's found;
+ * if GPS fails it says why (it never silently picks a place for you).
+ */
 export default function LocationPicker({ onSelect, onCancel }: LocationPickerProps) {
-  // Default to fallback coordinates if everything else fails (e.g., London coordinates)
-  const [position, setPosition] = useState<[number, number]>([51.505, -0.09]);
-  const [loadingLocation, setLoadingLocation] = useState(true);
+  const { isLowPerfMode } = usePerformance();
+  const mapRef = useRef<SweetMapHandle>(null);
+  const [pin, setPin] = useState<GeoPoint | null>(null);
+  const [fromGps, setFromGps] = useState(false);
+  const [locating, setLocating] = useState(true);
+  const [problem, setProblem] = useState<GpsProblem | null>(null);
 
-  useEffect(() => {
-    async function acquireUserLocation() {
-      try {
-        // 1. Ask PermissionManager specifically for 'location' rights just-in-time
-        const contextGranted = await PermissionManager.requestPermission('location');
-        
-        if (contextGranted && 'geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => {
-              // On success: Snap to physical coordinates
-              setPosition([pos.coords.latitude, pos.coords.longitude]);
-              setLoadingLocation(false);
-            },
-            (error) => {
-              console.warn("Geolocation API failure callback:", error);
-              // 🌟 BUG FIX Fallback: Don't get stuck spinning! Use defaults so user can still drop a pin
-              setLoadingLocation(false);
-            },
-            { enableHighAccuracy: true, timeout: 7000 }
-          );
-        } else {
-          // If denied, stop spinner immediately so user can navigate map from fallback spot manually
-          setLoadingLocation(false);
-        }
-      } catch (err) {
-        console.error("Failed inside location extraction pipeline setup:", err);
-        setLoadingLocation(false);
-      }
+  const locate = useCallback(async () => {
+    setLocating(true);
+    setProblem(null);
+    try {
+      const p = await currentPoint();
+      setPin(p);
+      setFromGps(true);
+      mapRef.current?.show(p, 11);
+    } catch (e) {
+      setProblem(e instanceof GpsError ? e.problem : 'unavailable');
+    } finally {
+      setLocating(false);
     }
-
-    acquireUserLocation();
   }, []);
 
-  // 🌟 UX FIX: Map interactions sub-component tracker
-  function MapEventsHandler() {
-    useMapEvents({
-      click(e) {
-        // Change the marker position to the tapped coordinate
-        setPosition([e.latlng.lat, e.latlng.lng]);
-      },
-    });
-    return null;
-  }
+  useEffect(() => { void locate(); }, [locate]);
+
+  // Back from the Location settings (problem was "Location is off"): try again by itself.
+  useEffect(() => {
+    if (problem !== 'off') return;
+    const onBack = () => { if (document.visibilityState === 'visible') void locate(); };
+    document.addEventListener('visibilitychange', onBack);
+    return () => document.removeEventListener('visibilitychange', onBack);
+  }, [problem, locate]);
+
+  const onTap = useCallback((p: GeoPoint) => {
+    setPin({ lat: p.lat, lng: p.lng }); // a tapped spot has no GPS accuracy
+    setFromGps(false);
+  }, []);
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-th-card text-th-ink border border-th-border rounded-3xl overflow-hidden shadow-2xl flex flex-col">
-        
-        {/* HEADER BAR */}
+    <div className={`fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 ${isLowPerfMode ? '' : 'backdrop-blur-sm animate-in fade-in duration-200'}`}>
+      <div className="w-full max-w-lg bg-th-card text-th-ink border border-th-border rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[calc(100vh-2rem)]">
         <div className="bg-th-primary text-th-on-primary p-5 flex items-center justify-between shadow-md">
           <div className="flex items-center gap-2">
-            <MapPin className="w-5 h-5 animate-bounce" />
+            <MapPin className={`w-5 h-5 ${isLowPerfMode ? '' : 'animate-bounce'}`} />
             <span className="font-black uppercase tracking-wider text-sm">Pick Your Spot</span>
           </div>
-          <button onClick={onCancel} className="p-1.5 hover:bg-white/10 active:scale-95 rounded-full transition-all">
+          <button onClick={onCancel} aria-label="Close" className="p-1.5 hover:bg-white/10 active:scale-95 rounded-full transition-all">
             <X className="w-5 h-5" />
           </button>
         </div>
-        
-        {/* INTERACTIVE MAP FIELD BODY */}
-        <div className="h-[380px] w-full relative bg-th-secondary flex items-center justify-center">
-          {loadingLocation ? (
-            <div className="flex flex-col items-center gap-3 z-50 text-th-ink-soft">
-              <Loader2 className="w-10 h-10 animate-spin text-th-primary" />
-              <p className="text-xs font-bold uppercase tracking-widest animate-pulse">Locating sweet spot...</p>
-            </div>
-          ) : (
-            <>
-              {/* 🌟 UX FIX: Removed '<RecenterMap>' component to stop forced camera resets when tapping */}
-              <MapContainer center={position} zoom={15} style={{ height: '100%', width: '100%' }}>
-                <TileLayer 
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" 
-                  attribution='&copy; <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>'
-                />
-                <MapEventsHandler />
-                <Marker position={position} icon={sweetIcon} />
-              </MapContainer>
-              
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[1000] bg-th-card/90 backdrop-blur-sm px-4 py-1.5 rounded-full shadow-md text-[10px] text-th-link font-extrabold border border-th-border uppercase tracking-wider select-none">
-                Tap anywhere to relocate pin 📍
-              </div>
-            </>
-          )}
+
+        <div className="h-[340px] w-full relative">
+          <SweetMap ref={mapRef} center={WORLD} zoom={2} pin={pin} lowPerf={isLowPerfMode} onTap={onTap} />
+
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] bg-th-card/90 px-4 py-1.5 rounded-full shadow-md text-[10px] text-th-link font-extrabold border border-th-border uppercase tracking-wider select-none whitespace-nowrap pointer-events-none">
+            {locating ? (
+              <span className="flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Finding your location…</span>
+            ) : (
+              'Tap the map to move the pin 📍'
+            )}
+          </div>
         </div>
 
-        {/* BOTTOM CONTROLS FOOTER PANEL */}
-        <div className="p-5 bg-th-card border-t border-th-border">
-          <button 
-            onClick={() => onSelect(position[0], position[1])} 
-            disabled={loadingLocation}
+        <div className="p-5 bg-th-card border-t border-th-border space-y-3 overflow-y-auto">
+          {problem && (
+            <div role="alert" className="flex items-start gap-2 rounded-2xl border border-th-danger/40 bg-th-danger/10 p-3 text-xs font-semibold text-th-danger">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-2">
+                <span className="block">{GPS_PROBLEM_TEXT[problem]}</span>
+                {problem === 'off' && (
+                  <button
+                    onClick={() => void openLocationSettings()}
+                    className="px-3 py-1.5 rounded-xl bg-th-danger text-white font-bold active:scale-95 transition-transform"
+                  >
+                    Turn on Location
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3 text-[11px] text-th-ink-soft">
+            <span className="truncate">
+              {pin ? (
+                <>
+                  <span className="font-bold text-th-ink">{formatCoords(pin)}</span>
+                  {fromGps && pin.accuracy ? ` · ± ${Math.round(pin.accuracy)} m` : fromGps ? '' : ' · placed by hand'}
+                </>
+              ) : (
+                'No spot chosen yet'
+              )}
+            </span>
+            <button
+              onClick={() => void locate()}
+              disabled={locating}
+              className="shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl bg-th-secondary text-th-ink font-bold disabled:opacity-50 active:scale-95 transition-transform"
+            >
+              <LocateFixed className="w-3.5 h-3.5" /> Use my location
+            </button>
+          </div>
+
+          <button
+            onClick={() => pin && onSelect(fromGps ? pin : { lat: pin.lat, lng: pin.lng })}
+            disabled={!pin}
             className="w-full py-4 bg-th-primary hover:opacity-90 disabled:bg-th-toggle-off text-th-on-primary font-black uppercase tracking-widest rounded-2xl shadow-lg transition-all active:scale-[0.98] disabled:scale-100 text-sm"
           >
-            Confirm Location Choice 🌟
+            Send this spot 🌟
           </button>
+          {!pin && !locating && (
+            <p className="text-center text-[11px] text-th-ink-soft -mt-1">Tap the map to place the pin first.</p>
+          )}
+          <p className="text-center text-[10px] text-th-ink-soft">
+            Sweet’s own map: drawn on this device, nobody else sees where you look. It shows cities, not streets; the pin itself is exact.
+          </p>
         </div>
-
       </div>
     </div>
   );

@@ -1,7 +1,10 @@
 // Settings → Account → "Sweet ID security": shared phone protection, a new
 // Candy Key, and changing the password. Sweet ID accounts only.
 import { useEffect, useState } from 'react';
-import { ChevronRight, KeyRound, Lock, ShieldAlert, Users } from 'lucide-react';
+import { ChevronRight, KeyRound, Lock, RotateCcw, ShieldAlert, Users } from 'lucide-react';
+import { ResetKeysFlow } from './ResetKeysFlow';
+import { cachedResetInfo, resetInfo, type ResetInfo } from '../../lib/sweetId/keyReset';
+import { shortDuration } from '../../lib/e2e/refresh';
 import { integrityState, onIntegrityChange, setRootedSwitch } from '../../lib/native/integrity';
 import { FINDING_TEXT } from '../../lib/native/integrityRules';
 import { useConfirm } from '../../contexts/ConfirmContext';
@@ -15,8 +18,33 @@ import { ChangePasswordSheet } from './ChangePasswordSheet';
 
 export function SecuritySection({ userId }: { userId: string }) {
   const [hasPin, setHasPin] = useState<boolean | null>(null);
-  const [open, setOpen] = useState<'pin' | 'candy' | 'password' | null>(null);
+  const [open, setOpen] = useState<'pin' | 'candy' | 'password' | 'reset' | null>(null);
   const isPhone = biometricSupported() && !!deviceRecordForUser(userId)?.alias;
+  // 3e-e: last reset + the 72-hour wait (offline first: the saved copy, then the server)
+  const [resetInfoState, setResetInfo] = useState<ResetInfo | null>(() => cachedResetInfo(userId));
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    void (async () => {
+      try {
+        const t = (await supabase.auth.getSession()).data.session?.access_token ?? '';
+        if (t) setResetInfo(await resetInfo(t, userId));
+      } catch {
+        /* offline: keep the saved copy */
+      }
+    })();
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000); // the "in 41 h" text stays right
+    return () => window.clearInterval(timer);
+  }, [userId]);
+  const nextAt = resetInfoState?.nextAt ? Date.parse(resetInfoState.nextAt) : 0;
+  const resetWait = nextAt > now ? nextAt - now : 0;
+  const lastResetAt = resetInfoState?.lastReset ? Date.parse(resetInfoState.lastReset) : 0;
+  const resetSubtitle = !isPhone
+    ? 'Do this on your phone (the one with your fingerprint)'
+    : resetWait
+      ? `Last reset ${shortDuration(now - lastResetAt)} ago. You can reset again in ${shortDuration(resetWait)}`
+      : lastResetAt
+        ? `Last reset ${shortDuration(now - lastResetAt)} ago. New keys + new Candy Key if yours were stolen`
+        : 'Never used. New keys + new Candy Key if yours were stolen';
   const [integrity, setIntegrity] = useState(integrityState);
   const confirm = useConfirm();
   useEffect(() => onIntegrityChange(setIntegrity), []);
@@ -105,12 +133,19 @@ export function SecuritySection({ userId }: { userId: string }) {
         isPhone ? () => setOpen('candy') : null,
       )}
       {row(<Lock className="w-5 h-5 text-th-ink-soft" />, 'Change password', 'Current password + Candy Key or approval', () => setOpen('password'))}
+      {row(
+        <RotateCcw className="w-5 h-5 text-th-danger" />,
+        'Reset my keys',
+        resetSubtitle,
+        isPhone && !resetWait ? () => setOpen('reset') : null,
+      )}
 
       {open === 'pin' && hasPin !== null && (
         <PinSetupSheet userId={userId} hasPin={hasPin} onClose={() => setOpen(null)} onChanged={setHasPin} />
       )}
       {open === 'candy' && <NewCandyKeyFlow userId={userId} onClose={() => setOpen(null)} />}
       {open === 'password' && <ChangePasswordSheet userId={userId} onClose={() => setOpen(null)} />}
+      {open === 'reset' && <ResetKeysFlow userId={userId} onClose={() => { setOpen(null); setResetInfo(cachedResetInfo(userId)); }} />}
     </div>
   );
 }

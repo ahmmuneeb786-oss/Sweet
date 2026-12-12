@@ -113,7 +113,7 @@ No server change. Install the new build, reload the PC site.
 3. The chat list preview says "🎞️ GIF". Replying to the GIF shows it in the reply preview.
 4. An unactivated account can still send a GIF (not encrypted, as decided).
 
-### Encrypted chats: 3c-d (old messages encrypted at activation): 🧪 not tested yet
+### Encrypted chats: 3c-d (old messages encrypted at activation): ⏳ pending → OPEN_PROBLEMS #30
 Needs: one activated account (A) and a FRESH account (B, signed up but not activated).
 1. B sends A a few short messages (≤ 50 characters). Dashboard → `messages`: B's rows show plain `content`.
 2. Activate B on the phone (fingerprint + Candy Key).
@@ -152,7 +152,7 @@ uses "Reset my keys", 3e-e.)
 7. Official Sweet chat: no Refresh keys button and no 🔒 line.
 (Unactivated-account part: OPEN_PROBLEMS #18.)
 
-### Encrypted chats: 3e-b (Candy Check + key-change warning): 🧪 not tested yet (code changed to 6 candies + 10 characters on 2026-11-22; item 5 waits for 3e-e)
+### Encrypted chats: 3e-b (Candy Check + key-change warning): ⏳ pending → OPEN_PROBLEMS #31 (code changed to 6 candies + 10 characters on 2026-11-22; item 5 = 3e-e item 7)
 No server change.
 1. In an encrypted chat with a friend: chat menu → **Candy Check**. Both phones show the **same** 6 candies and the same 10 characters (like `k3x9q-7mzp2`, with `-` or `_` in the middle). The screen also explains how to compare when far apart.
 2. "It matches ✅" → a shield ✅ appears next to the friend's name in the chat header; reopening Candy Check says "You checked these on …".
@@ -217,3 +217,117 @@ server treat the phone as 🔴. **Remove it after testing.**
    single-use and cleaned up).
 7. PC website: none of this appears (no chip there).
 (Unactivated-account part: OPEN_PROBLEMS #18. Activation shows a WARNING, never a block — needs a fresh account to see.)
+
+### Encrypted chats: 3e-e (Reset my keys): 🟡 items 1, 2, 9 ✅ 2026-11-27 (first reset, after 2 fixes); items 4–8, 10 need a SECOND reset with old messages → OPEN_PROBLEMS #29 (owner has no phone right now)
+Before: migration 13 `20261127120000_e2e_key_reset.sql` pasted, THEN `sweet-id` deployed. PC website logged in (it will be signed out).
+Best with a second account in a chat with you (to see the "keys changed" bar = also 3e-b item 5).
+1. **Settings → Account → Sweet ID security → "Reset my keys"** (red circle arrow): subtitle "Never used…". On the PC the row is greyed
+   out with "Do this on your phone".
+2. Tap it → explanation → Continue → **list of your other devices** ("These devices will be signed out") → Continue → short chip check →
+   **password** (Continue stays disabled until typed) → **12 new words** (write them down) → retype 3 → "Reset my keys" → PIN (if on) →
+   **fingerprint** → "Making your new keys…" → **"Your keys were reset"**.
+3. **Wrong password** once: "That password isn't right. Nothing was changed." and you're back on the password step; the SAME words are kept.
+4. **PC:** signed out (reload if it was open). Log in again → Candy Match → approve on the Redmi → the PC reads OLD messages and new ones.
+5. **Old messages** on the Redmi: everything still opens, nothing says "couldn't be verified" (old device keys are trusted through the
+   vouch chain).
+6. **New messages:** send one in a chat → Dashboard `chat_key_epochs`: a new row with reason **`reset`** for that chat (one per chat, on
+   your next send only). The other person reads it normally.
+7. **Your contact's phone:** the warning bar "<you>'s security keys changed" appears in your chat; Candy Check shows a NEW code (= 3e-b item 5).
+8. **Old Candy Key:** no longer works (e.g. Recover account on another device with the old words → "wrong"). The new words work.
+9. **72 hours:** Settings row now says "Last reset 1 min ago. You can reset again in 2 days" and is greyed out.
+10. Dashboard: `sweet_accounts.identity_generation` = 2, `e2e_identity_history` has 1 row (generation 1), old `e2e_device_keys` rows have
+    `revoked_at` set, and the Redmi has a NEW row (generation 2).
+(Recovery-alert button "Reset my keys (recommended)": shows on a phone in a waiting recovery alert; tested with #28 or later.
+ Unactivated part: not applicable — unactivated accounts have no keys to reset; the row isn't useful there, see OPEN_PROBLEMS #18.)
+
+### Encrypted chats: 3f (unused columns dropped): 🟡 migration 14 pasted 2026-11-28; checks found the "first message stays Saved in a new chat" bug (fixed, see SESSION_LOG session 10); online dot OK (owner, see #36); rest not re-run
+Order first: `sweet-id` deployed → new app installed on the phone → migration 14 `20261127130000_drop_unused_columns.sql` pasted.
+1. **Dashboard → Table Editor:** `profiles` has no `is_online` / `push_subscription`; `chats` has no `theme` / `last_message`.
+2. **Friends tab** (phone + PC): list loads, friend search finds people, nothing in the console about `is_online`.
+3. **Green dot:** open the app on both devices → the dot shows online at once and goes off when one closes (realtime presence).
+4. **Last seen:** close Sweet on one device → the other shows "last seen just now"; after a few minutes it counts up (heartbeat).
+5. **Chats:** chat list, a direct chat header, Saved Messages and Locked Chats all open; a chat's theme ("Just me" / "Both of us")
+   still works and the theme note still appears.
+6. **New friend chat:** start a chat with a new friend from the Friends list → it opens and the first message sends.
+7. **Notifications:** Notifications tab → **Sweet Pulse** test → all steps green and the test notification arrives (push uses `push_subscriptions`, not the dropped column).
+8. **New account sign-up** (if a test one is made): works (sign-up no longer writes `is_online`).
+
+### Phase 4 Part A, A1 (location messages + Sweet's built-in map): ✅ tested on the phone 2026-11-28 (owner: "it worked"; after 3 fixes: permission prompt, Location-off message, bubble fit). Not reported separately: item 5 (Network check, PC) and item 8 (Minimal level)
+On the PC website (`npx vite --port 5173`), in **Saved Messages**. Keep F12 → **Network** open the whole time.
+1. **Picker:** attachment menu → Location → "Pick Your Spot" shows the whole world (Sweet's own map) + "Finding your location…".
+   - Allow location → the map moves to you, 💗 pin + a light circle; under the map: numbers + "± N m".
+   - Block location (or no GPS) → a red box says why; **no pin**; "Send this spot" is greyed out with "Tap the map to place the pin first."
+   - Phone only: first time ever → Android asks "Allow Sweet to access this device's location?". Phone Location switch OFF → red box
+     "Your phone's Location is turned off" + **Turn on Location** (opens the settings); turn it on, come back → it finds you by itself.
+     (It must NOT start in London.)
+2. Tap the map → the pin moves; text says "placed by hand". "Use my location" brings it back to you.
+3. **Send this spot** → a "Sweet Spot" card with Sweet's map picture and the 💗 (its tip on the spot). Chat list shows "📍 Location".
+   Reply to it → the quote says "📍 Location". Your typed draft (if any) is still in the box.
+4. **Open map** → full screen: zoom in/out (city level, no streets), "Copy numbers" → green "Copied…", "How far is it?" → "… from you"
+   (or a short reason). No "Open in another map app" button on the PC. Esc / browser Back closes it.
+5. **Nobody else asked:** in Network, filter `yandex`, `openstreetmap`, `google`, `maps`: **nothing**. Only `/map/…json` files from
+   your own site (and nothing at all the second time: they're kept).
+6. **Not a location:** send the text `I hate google maps 1,2` → stays normal text (no map card) and **can be edited**.
+7. **Offline:** after a card was shown once, Network → Offline, reload → the card picture still shows; the full map shows the areas
+   you already looked at.
+8. **Performance:** Settings → Performance → Reduced or Minimal → the card's heart doesn't bounce, the pin doesn't pulse, zoom isn't animated.
+9. **Dashboard** → `messages`: the new row's `type` = `e2e`, `content` empty (the place is inside the lock).
+
+### Phase 4 Part A, A2: GIFs REMOVED (owner, 2026-12-05) — test after the next APK is installed
+1. Open a chat → open the Sweet keyboard → emoji page: there is no "Gif" button any more; emojis still work.
+2. No "GIF Studio" anywhere; nothing in the app searches for GIFs.
+3. An old GIF message (if any exists in a test chat) shows "🎞️ GIF (GIFs are paused…)" and the picture is never loaded (DevTools Network on the PC: no request to giphy.com at all).
+4. Chat list preview of such a message still says "🎞️ GIF".
+Setup (owner): create a NEW Giphy key (developers.giphy.com), then in the project folder:
+`npx supabase secrets set GIPHY_API_KEY=<new key>` and `npx supabase functions deploy sweet-gif --no-verify-jwt`.
+1. Keyboard → GIF → Discover: trending GIFs appear (pictures load through the server).
+2. Type a search word: results change; clear it: trending again.
+3. Network check (PC, DevTools → Network): **no request to giphy.com** from the app, only `sweet-gif` calls (a sent GIF's link is the one exception until 4b).
+4. Internet off: GIFs show "Couldn't load" (by design: Giphy forbids storing copies, nothing is kept on the device); searching shows the red "Couldn't reach GIF search" + Retry.
+5. GIF Studio (big panel): search works; paste a normal https `.gif` link: it previews; paste `http://...` or `https://127.0.0.1/a.gif`: red "That link can't be used"; paste a web-page link: "That link is not a picture".
+6. 40+ searches in a minute: "Too many GIF searches, wait a moment."
+7. Send a GIF from the library and from Discover: still arrives as before.
+
+### Phase 4 Part B, 4a (file lock, crypto core only): ✅ tested by `npm test` 2026-12-05 (40 tests in `src/lib/crypto/__tests__/media.test.ts`; 205 tests total). No phone or screen part. 50 MB lock+unlock took ~2.6 s on the PC and stored +2.0% (Padmé). **Pending (phone, with 4b):** speed of locking a big file on the Redmi + Minimal level (yieldEvery 2).
+
+### Phase 4 Part B, 4b (locked photos): 🧪 built 2026-12-05. `npm test` part ✅ (228 tests: codec, lock, transport, cache). Real checks wait for migration 15.
+Setup (owner): Dashboard → SQL Editor → paste `supabase/migrations/20261205120000_e2e_locked_media.sql` → Run. Then on the PC use the new app (`npm run dev`).
+1. In a chat (or Saved Messages) send a photo. It shows in the bubble, ticks work.
+2. Dashboard → Storage → **locked-media**: one file named `<chat id>/<32 hex characters>`, no extension, no readable name. Download it: it is unreadable junk (not a picture). Its size is a bit bigger than the photo (padding).
+3. Dashboard → Table editor → `messages`: the new row has `media_url` EMPTY and `type` = `e2e`; nothing about a photo is readable.
+4. Reload the app: the photo is still there (from the device copy). Clear the photo cache in the Storage tab, reopen the chat: it downloads + opens again (blurred preview first, at the Full effects level).
+5. Network check (DevTools): the only request for the photo is to `.../storage/v1/object/authenticated/locked-media/...`; **no request to `locked.sweet.invalid`**, no request to any outside site. ---- i could not varify it
+6. Photo viewer: open the photo, swipe, Download: the saved file is the real photo. Heart (keepsake) works.
+7. Offline: turn the network off, send a photo: it shows "Saved"; turn it on and reopen/restart the app: it sends (outbox) and shows 2 normal ticks after the other side reads. One locked file in storage (no orphan).
+8. A photo over 44 MB (use a big one, or temporarily test with a video file picked as photo): red message "That file is too big. The limit is 44 MB."
+9. Second person (phone / second account) receives and opens the photo → **pending list (needs a second device)**. ---- i don't have any photo over 44mb
+10. Unactivated account (→ OPEN_PROBLEMS #18): gallery, video, place, file and mic buttons are greyed out; tapping shows "Activate your account to send photos, files, voice, video or places…"; the line above the input says why; a direct database insert of an `image`/`location` message by that account is refused (`SWEET_NO_MEDIA`). ---- will be done along with open problems of unactive account testings
+11. Minimal effects level (Settings → performance): the photo box is a plain colour before the photo (no blurred preview); sending still works and the screen doesn't freeze.
+
+> **Rule for every new test (owner, 2026-12-05):** use real-shaped data (real ids such as the 73-character direct chat id, real sizes), test each limit and limit + 1, and trace the real flow. Green tests with toy data have already hidden two real bugs.
+
+### Phase 4 Part B, 4c (locked voice notes + documents): 🧪 built 2026-12-05. `npm test` ✅ (246 tests). Run AFTER 4b's checklist works (same bucket, migration 15 already pasted).
+1. Record and send a voice note in a chat. Dashboard → Storage → **locked-media**: a new file `<chat id>/<32 hex>`, unreadable. Table editor → `messages`: `media_url` empty.
+2. The voice bubble shows the length (e.g. 0:07) at once. Tap play: it plays (a short "download" moment first is normal). Waveform appears.
+3. Reload the app, tap play again: still plays (downloaded again, nothing is kept). Network offline + never played: "Voice note unavailable" (no crash, no endless spinner).
+4. Send a document (PDF and a Word file). The bubble shows its real name and size ("2.3 MB • Tap to save"). Storage → locked-media: the file name is NOT the document's name and has no extension. ---- ok wait, it can be mistake in my test but please once see how my app write the name like do it put ".+file type" at the end of name? also my app don't have any type of file oppener and in web-desktop version it download the file but in mobile apk it simply does nothin but show opening lock for a split seconds
+5. Tap the document: it downloads under its real name and opens in your PDF/Word viewer; the saved bytes are identical to the original (compare the file size / open it). A name like `../x.exe` can't escape the downloads folder. ---- there is no file viewer in my app, name 
+6. Pick a document over 44 MB: red message "That file is too big. The limit is 44 MB." at once, before sending. ---- i don't have any doc over 44 mb
+7. Offline: send a voice note and a document with the network off ("Saved"), turn it on and restart: both send, one file each in storage (no orphan). ---- previous sent vioce note can't be played in offline mode ---- offline system doesn't work in mobile yet as pending problem but pc version passed test
+8. Second person receives and plays/saves → **pending list (needs a second device)**. Unactivated account (→ OPEN_PROBLEMS #18): mic / file buttons greyed with the explanation. ---- didn't understand the test
+9. Network check (DevTools): voice + documents only talk to `.../storage/v1/object/authenticated/locked-media/...`; none to `locked.sweet.invalid` or any outside site. ---- i could not varify it
+
+### Phase 4 Part B, 4d (locked videos + the player): 🧪 built 2026-12-05. Unit tests: `videoPlayer.test.ts` (19) + streaming download tests (8). **The player UI itself has NOT been run in a browser yet.** Run after 4b/4c work (same bucket, migration 15).
+1. Record a video note (camera) and send it. Storage → locked-media: a new unreadable file; table `messages`: `media_url` empty. The bubble shows the video at once (sent from this phone), tap to play. ---- record video note need upgrade (add in pending list)
+2. Pick a video file from the gallery/computer and send it. Same checks. A video over 44 MB: red "too big" message when you PICK it. ---- my app don't have the video sending option right now
+3. Reload the app: the bubble shows a blurred preview, the length and size ("0:12 • 4.1 MB") and a play button. Tap: "Downloading 45%" with a Cancel button; cancel works (button returns to play); play again: it plays.
+4. Player controls: play/pause; drag and tap the seek bar; time shows elapsed / total; mute + volume (open the full-screen viewer); speed button cycles 0.5x…2x; double-tap the left/right side = -10 s / +10 s; full-screen button opens the viewer (continues from the same second); Esc or ✕ closes it; picture-in-picture button (where the browser has it). ---- there are two full screen buttons on each video and both work same remove the top right one
+5. Keyboard on the PC (click the video first): Space/K play-pause, ←/→ ±5 s, J/L ±10 s, ↑/↓ volume, M mute, F full-screen, </> speed, 0-9 jump. Typing in the chat box must NOT trigger any of these.
+6. Two videos in one chat: playing one pauses the other. Scroll a playing video out of view: it pauses.
+7. A video recorded in the browser (webm): the seek bar and total time work (length is measured on pick/record).
+8. A changed/removed file: "This video was changed on the way…" / "This video is no longer available." (Dashboard → Storage: delete the file by hand to test).
+9. Offline: send a video with the network off ("Saved"), turn it on + restart: it sends (outbox), one file in storage. A received video can't be watched offline (pending #43).
+10. Network check: video traffic only to `.../storage/v1/object/authenticated/locked-media/...`. ---- i could not varify it
+11. Minimal effects level: preview is a plain colour, controls stay visible, no animations; Reduced: no blur. **Phone (Redmi): webm/mp4 playback, speed, memory with a 40 MB video → pending list. Second person → pending. Unactivated account (#18): video button greyed + explanation.**
+
+> **4d player check done by me (2026-12-05, headless Chrome on the PC, temporary test page, 40 checks, all passed):** a real browser-recorded webm (length "infinite") gets its length measured, preview ≤ 3000 chars; tap-to-play; controls auto-hide at Full and stay visible at Minimal (no transitions there); Space/K, ←/→, 0-9, M, >/<; typed letters do nothing; seek bar click + drag; double-tap right/left = skip, kept inside the video; single tap toggles; speed + mute buttons; playing a 2nd video pauses the 1st; a broken video shows "can't be played"; expand opens the full-screen viewer at the same second and the bubble pauses; volume slider; Esc closes; no console errors. **Still for the owner / phone:** the real download from storage (needs a real chat), a second person, picture-in-picture, real touch, the Redmi.

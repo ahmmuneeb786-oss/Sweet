@@ -5,7 +5,6 @@ import { ProfileSidebar } from './ProfileSidebar';
 import { FriendList } from './FriendList';
 import { CreateChat } from './CreateChat';
 import { Settings } from '../pages/Settings';
-import { GifItem } from '../App';
 import { StrictLock } from './StrictLock';
 import { PermissionManager } from '../services/PermissionManager';
 import { LockedChatsPanel } from './LockedChatsPanel';
@@ -13,9 +12,6 @@ import { useBackableState } from '../hooks/useBackableState';
 import { useNotificationRouting } from '../hooks/useNotificationRouting';
 
 interface MobileDashboardProps {
-  onOpenGifPanel: () => void;
-  myGifs: GifItem[];
-  setMyGifs: React.Dispatch<React.SetStateAction<GifItem[]>>;
   theme: 'light' | 'dark' | 'sweet';
   setTheme: React.Dispatch<React.SetStateAction<'light' | 'dark' | 'sweet'>>;
   user: any;
@@ -27,7 +23,7 @@ interface MobileDashboardProps {
   profile: any;
 }
 
-export function MobileDashboard({ theme, setTheme, onOpenGifPanel, myGifs, setMyGifs, user, onSaveFace, savedDescriptor, isFaceRegistered, profile }: MobileDashboardProps) {
+export function MobileDashboard({ theme, setTheme, user, onSaveFace, savedDescriptor, isFaceRegistered, profile }: MobileDashboardProps) {
   const [showProfile, setShowProfile] = useState(false);
   const [showFriends, setShowFriends] = useState(false);
   const [friendsTab, setFriendsTab] = useState<'search' | 'requests'>('search');
@@ -137,7 +133,7 @@ export function MobileDashboard({ theme, setTheme, onOpenGifPanel, myGifs, setMy
       {selectedChatId ? (
         <div className="flex flex-col h-full w-full animate-in slide-in-from-right duration-300">
           <div className="flex-1 overflow-hidden">
-            <ChatWindow chatId={selectedChatId} theme={theme} onBack={() => setSelectedChatId(null)} onOpenGifPanel={onOpenGifPanel} myGifs={myGifs} setMyGifs={setMyGifs} />
+            <ChatWindow chatId={selectedChatId} theme={theme} onBack={() => setSelectedChatId(null)} />
           </div>
         </div>
       ) : (

@@ -1,4 +1,5 @@
 import { supabase, supabaseUrl } from './supabase';
+import { isLockedSrc } from './e2e/lockedSrc';
 
 /**
  * Chat media (photos, videos, voice notes, documents) lives in PRIVATE
@@ -48,6 +49,8 @@ export function isPrivateMediaUrl(url: string | null | undefined): boolean {
  * Falls back to the original URL if signing fails (e.g. offline).
  */
 export function resolveMediaUrl(url: string): Promise<string> {
+  // A locked photo's local id is only a name for the on-device copy: never a web address to open.
+  if (isLockedSrc(url)) return Promise.reject(new Error('locked media has no web address'));
   const parsed = parsePrivateStorageUrl(url);
   if (!parsed) return Promise.resolve(url);
 
@@ -77,6 +80,7 @@ export function resolveMediaUrl(url: string): Promise<string> {
  * the signed URL once it's ready.
  */
 export function openMediaInNewTab(url: string) {
+  if (isLockedSrc(url)) return; // opened in the viewer from the on-device copy, never as a web page
   if (!isPrivateMediaUrl(url)) {
     window.open(url, '_blank', 'noopener');
     return;

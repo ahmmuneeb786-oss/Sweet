@@ -9,6 +9,8 @@ export interface PreviewMessage {
   created_at?: string | null;
 }
 
+import { parseLegacyLocation } from './map/geo';
+
 const EMPTY = 'No messages yet... 👋';
 
 export function formatMessagePreview(msg: PreviewMessage | null | undefined): string {
@@ -46,11 +48,13 @@ export function formatMessagePreview(msg: PreviewMessage | null | undefined): st
     case 'file':
     case 'doc':
       return content ? `📎 ${content}` : '📎 File';
+    case 'location':
+      return '📍 Location';
     default:
-      // 'text' (and anything unknown). Location is stored as a text message
-      // whose content is a maps URL, so detect and label it rather than
-      // dumping the raw link.
-      if (content.includes('maps')) return '📍 Location';
+      // 'text' (and anything unknown). Old location messages (before Phase 4
+      // A1) were text with a Google link: only that EXACT format is labelled
+      // (any other text containing "maps" is just text).
+      if (parseLegacyLocation(content)) return '📍 Location';
       return content || EMPTY;
   }
 }

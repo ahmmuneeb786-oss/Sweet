@@ -57,6 +57,13 @@ export async function loginDeviceFor(username: string) {
   };
 }
 
+/** "Reset my keys" (3e-e): this phone continues under a new device id (same chip key). */
+export function updateDeviceIdForUser(userId: string, deviceId: string) {
+  const all = read();
+  for (const [k, r] of Object.entries(all)) if (r.userId === userId) all[k] = { ...r, deviceId };
+  localStorage.setItem(STORE, JSON.stringify(all));
+}
+
 export function forgetDeviceRecordForUser(userId: string) {
   const all = read();
   for (const [k, r] of Object.entries(all)) if (r.userId === userId) delete all[k];

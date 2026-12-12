@@ -22,21 +22,27 @@ import { acceptNewKeys, cachedContactSecurity, confirmCandyMatch, contactSecurit
 import { UserProfileView } from './UserProfileView';
 import { SweetKeyboard } from './SweetKeyboard';
 import { learnFromMessage } from '../predictionService';
-import { GifItem } from '../App';
 import { localDB } from '../db';
 import { CallOverlay } from './CallOverlay';
 import { ImageViewerModal } from './ImageViewerModal';
 import { OfflineBadge } from './OfflineBadge';
 import { usePresence } from '../hooks/usePresence';
 import { compressImage } from '../lib/imageCompression';
+import { formatGeo, type GeoPoint } from '../lib/map/geo';
+import { directChatId, ensureDirectChat } from '../lib/directChat';
 import { saveMediaBlob } from '../lib/mediaCache';
+import { LOCKED_MEDIA_MAX_REAL_BYTES, lockAndUpload, makeMediaRef, newFileIds, readPhotoInfo, readVideoInfo, yieldEveryFor, MediaTooBigError, type VideoInfo } from '../lib/e2e/mediaFiles';
+import { lockedSrc, registerMediaRef } from '../lib/e2e/lockedSrc';
+import type { MediaRef } from '../lib/e2e/codec';
+import { usePerformance } from '../contexts/PerformanceContext';
 
 // Leaflet (map library + its CSS) only loads the first time someone opens
 // the location picker, instead of with every chat.
 const LocationPicker = lazy(() => import('./LocationPicker'));
+const LocationViewer = lazy(() => import('./map/LocationViewer'));
 import { useBackableState } from '../hooks/useBackableState';
 import { queuePendingMessage, retryPendingMessage, subscribeToSyncEvents } from '../hooks/useOfflineSync';
-import { cachedChatE2eState, chatE2eState, decryptMessage, decryptMessages, messageFields, writeWithFreshKey, UNACTIVATED_MAX_CHARS, type ChatE2eState } from '../lib/e2e/messages';
+import { cachedChatE2eState, chatE2eState, decryptMessage, decryptMessages, messageFields, warmUpSending, writeWithFreshKey, UNACTIVATED_MAX_CHARS, type ChatE2eState } from '../lib/e2e/messages';
 import { E2eError } from '../lib/e2e/keyring';
 import { loadChatReactions, openReactionRow, queuedReactions } from '../lib/e2e/reactions';
 import { applyReaction, summarise, type ReactionMap } from '../lib/e2e/reactionCodec';
@@ -53,13 +59,12 @@ import { VaultGate } from './VaultGate';
 import { ensureSelfChat, isSelfChatId, selfChatId, SELF_CHAT_NAME } from '../lib/selfChat';
 
 interface ChatWindowProps {
-  onOpenGifPanel: () => void;
-  myGifs: GifItem[];
-  setMyGifs: React.Dispatch<React.SetStateAction<GifItem[]>>;
   chatId: string;
   theme: 'light' | 'dark' | 'sweet';
   onBack?: () => void;
 }
+
+const NO_MEDIA_TEXT = 'Activate your account to send photos, files, voice, video or places. Until then you can send text only.';
 
 interface MessageType {
   id: string;
@@ -68,6 +73,7 @@ interface MessageType {
   content: string | null;
   type: string;
   media_url: string | null;
+  media_ref?: MediaRef | null;
   reply_to_id: string | null;
   is_edited: boolean;
   is_deleted: boolean;
@@ -84,14 +90,12 @@ interface ChatInfo {
   id: string;
   type: 'direct' | 'group';
   name: string | null;
-  theme: string;
   last_message_content?: string | null;
   last_message_time?: string | null;
   otherUser?: {
     id: string;
     display_name: string;
     avatar_url: string | null;
-    is_online: boolean;
     last_seen: string;
   };
 }
@@ -149,6 +153,7 @@ interface MessageListProps {
   onReply: (message: MessageType) => void;
   onJumpToReplied: (messageId: string) => void;
   onViewMedia: (messageId: string) => void;
+  onViewLocation: (point: GeoPoint, senderName: string | null) => void;
   onRetry: (messageId: string) => void;
 }
 
@@ -158,7 +163,7 @@ interface MessageListProps {
 // only re-renders when the messages, reactions or highlight change.
 const MessageList = memo(function MessageList({
   messages, replyParents, messageReactions, highlightedMessageId, unreadDividerId, othersRead, userId, chatId, hasSharedTheme, theme,
-  onDelete, onHide, onEdit, onReply, onJumpToReplied, onViewMedia, onRetry,
+  onDelete, onHide, onEdit, onReply, onJumpToReplied, onViewMedia, onViewLocation, onRetry,
 }: MessageListProps) {
   // Reply parents are looked up once per message below — a Map keeps that
   // O(1) instead of scanning every loaded message for each reply.
@@ -230,6 +235,7 @@ const MessageList = memo(function MessageList({
               showUnreadDivider={message.id === unreadDividerId}
               currentUserId={userId}
               onViewMedia={onViewMedia}
+              onViewLocation={onViewLocation}
               initialDbReactions={reactionState?.reactions ?? EMPTY_REACTIONS}
               initialUserMap={reactionState?.userMap ?? EMPTY_USER_MAP}
             />
@@ -288,10 +294,15 @@ const MessageList = memo(function MessageList({
 
 // `theme` (the app's) is no longer read here: inside the chat everything
 // follows the chat's own theme — see useChatTheme below.
-export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }: ChatWindowProps) {
+export function ChatWindow({ chatId, onBack }: ChatWindowProps) {
   const { user } = useAuth();
   const { isOnline: isUserOnline } = usePresence(user?.id);
   const { showError, showSuccess } = useNotify();
+  const { perfLevel } = usePerformance();
+  const perfRef = useRef(perfLevel);
+  perfRef.current = perfLevel;
+  // Unactivated accounts send text only (owner Q4-5 / Q4B-2); read by handlers that must not be re-created.
+  const unactivatedRef = useRef(false);
   const [messages, setMessages] = useState<MessageType[]>([]);
   // Mirror of `messages` for async loops (jump-to-message) that can't rely on
   // the render-time closure's value.
@@ -365,9 +376,16 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // 'waiting' = the other person hasn't activated, so nothing can be sent yet;
   // 'me_unactivated' = my messages go unencrypted, 50 characters max, no calls.
   const [e2eState, setE2eState] = useState<ChatE2eState | null>(null);
+  unactivatedRef.current = e2eState?.kind === 'me_unactivated';
   // The "end-to-end encrypted" explanation sheet (3e-a).
   const [showE2eInfo, setShowE2eInfo] = useState(false);
   useBackableState(showE2eInfo, () => setShowE2eInfo(false));
+  // Full-screen location (Phase 4 A1).
+  const [viewLocation, setViewLocation] = useState<{ point: GeoPoint; title: string } | null>(null);
+  useBackableState(viewLocation !== null, () => setViewLocation(null));
+  const handleViewLocation = useCallback((point: GeoPoint, senderName: string | null) => {
+    setViewLocation({ point, title: senderName ? `${senderName}’s spot` : 'Your spot' });
+  }, []);
   // Candy Check + key-change warning (3e-b): the other person's key state,
   // and which sheet is open.
   const [security, setSecurity] = useState<ContactSecurity | null>(null);
@@ -387,18 +405,22 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   const [isTextareaOverflowing, setIsTextareaOverflowing] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedGif, setSelectedGif] = useState<string | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const audioChunks = useRef<Blob[]>([]);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recordingDuration, setRecordingDuration] = useState(0);
+  const recordingDurationRef = useRef(0);
+  recordingDurationRef.current = recordingDuration;
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const [showSweetKeyboard, setShowSweetKeyboard] = useState(false);
   const [videoPreview, setVideoPreview] = useState<string | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<Blob | null>(null);
   const [isRecordingVideoNote, setIsRecordingVideoNote] = useState(false);
+  // Length, size and a tiny preview of the picked/recorded video, read right away so sending is instant.
+  const videoInfoRef = useRef<{ blob: Blob; info: Promise<VideoInfo> } | null>(null);
+  const rememberVideo = (blob: Blob) => { videoInfoRef.current = { blob, info: readVideoInfo(blob) }; };
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const videoChunksRef = useRef<Blob[]>([]);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
@@ -564,12 +586,10 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         id: cached.id,
         type: cached.type,
         name: cached.name,
-        theme: cached.theme,
         otherUser: cached.other_user_id ? {
           id: cached.other_user_id,
           display_name: cached.other_user_name || '',
           avatar_url: cached.other_user_avatar || null,
-          is_online: false, // unused for display now — usePresence drives the dot
           last_seen: cached.other_user_last_seen || '',
         } : undefined,
       });
@@ -696,7 +716,6 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
               ...prev,
               otherUser: {
                 ...prev.otherUser,
-                is_online: payload.new.is_online,
                 last_seen: payload.new.last_seen,
               },
             };
@@ -736,6 +755,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
 
           recorder.onstop = () => {
             const videoBlob = new Blob(videoChunksRef.current, { type: 'video/mp4' });
+            rememberVideo(videoBlob);
             setSelectedVideo(videoBlob);
             setVideoPreview(URL.createObjectURL(videoBlob));
           };
@@ -768,17 +788,15 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       // `<uid>_self-<uid>` chat whenever the self chat wasn't visible yet.
       if (isSelfChatId(requestedChatId)) {
         if (requestedChatId !== selfChatId(user.id)) return; // someone else's self chat — never open
-        let theme = cachedForThisChat?.theme ?? 'sweet';
         let avatarUrl = cachedForThisChat?.avatar_url ?? null;
         if (navigator.onLine) {
           try {
             await ensureSelfChat(user.id);
             const { data: row } = await supabase
               .from('chats')
-              .select('theme, avatar_url')
+              .select('avatar_url')
               .eq('id', requestedChatId)
               .maybeSingle();
-            if (row?.theme) theme = row.theme;
             if (row) avatarUrl = row.avatar_url ?? null;
           } catch (e) {
             // Still open it — sends queue offline-style and the next
@@ -787,56 +805,42 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           }
         }
         if (isStale()) return;
-        setChatInfo({ id: requestedChatId, type: 'direct', name: SELF_CHAT_NAME, theme });
+        setChatInfo({ id: requestedChatId, type: 'direct', name: SELF_CHAT_NAME });
         await localDB.upsertChat({
           ...cachedForThisChat,
           id: requestedChatId,
           type: 'direct',
           name: SELF_CHAT_NAME,
           avatar_url: avatarUrl,
-          theme,
         });
         return;
       }
 
       let { data: chat } = await supabase.from('chats').select('*').eq('id', requestedChatId).maybeSingle();
 
-      // Fallback: a bare user id was passed (open a DM with that user). Only
-      // for real user ids — never for a room id that's just not visible yet,
-      // and never for our own id, or it would create a bogus extra chat.
-      const looksLikeUserId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedChatId);
-      if (!chat && (!looksLikeUserId || requestedChatId === user.id)) return;
-
+      // A one-to-one chat (`<id>_<id>`, me in it) the server doesn't show yet, or
+      // a bare user id (open a DM with that person): make sure the chat and both
+      // people in it exist, then load it. Repairs half-made chats too
+      // (lib/directChat.ts, bug found 2026-11-28). Never for our own id.
       if (!chat) {
-        const sortedIds = [user.id, requestedChatId].sort();
-        const consistentRoomId = `${sortedIds[0]}_${sortedIds[1]}`;
-
-        let { data: existingChat } = await supabase
-          .from('chats')
-          .select('*')
-          .eq('id', consistentRoomId)
-          .maybeSingle();
-
-        if (!existingChat) {
-          const { data: newChat, error } = await supabase
-            .from('chats')
-            .insert({ id: consistentRoomId, type: 'direct', updated_at: new Date().toISOString() })
-            .select()
-            .single();
-
-          if (error) return;
-
-          await supabase.from('chat_participants').insert([
-            { chat_id: consistentRoomId, user_id: sortedIds[0] },
-            { chat_id: consistentRoomId, user_id: sortedIds[1] }
-          ]);
-
-          existingChat = newChat;
+        const looksLikeUserId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedChatId);
+        const parts = requestedChatId.split('_');
+        const other = looksLikeUserId
+          ? requestedChatId
+          : parts.length === 2 && parts.includes(user.id) && parts[0] !== parts[1] && requestedChatId === directChatId(parts[0], parts[1])
+            ? parts.find((p) => p !== user.id)!
+            : null;
+        if (!other || other === user.id) return;
+        try {
+          const id = await ensureDirectChat(user.id, other);
+          ({ data: chat } = await supabase.from('chats').select('*').eq('id', id).maybeSingle());
+        } catch (e) {
+          console.warn('Could not repair the chat:', e);
         }
-        chat = existingChat;
+        if (!chat || isStale()) return;
       }
 
-      let chatData: ChatInfo = { id: chat.id, type: chat.type, name: chat.name || 'Chat', theme: chat.theme };
+      let chatData: ChatInfo = { id: chat.id, type: chat.type, name: chat.name || 'Chat' };
 
       const { data: participantData, error: partError } = await supabase
         .from('chat_participants')
@@ -850,7 +854,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       if (participantData?.user_id) {
         const { data: profile, error: profileError } = await supabase
           .from('profiles')
-          .select('id, display_name, avatar_url, is_online, last_seen')
+          .select('id, display_name, avatar_url, last_seen')
           .eq('id', participantData.user_id)
           .single();
 
@@ -859,7 +863,6 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
             id: profile.id,
             display_name: profile.display_name,
             avatar_url: profile.avatar_url,
-            is_online: false,
             last_seen: profile.last_seen
           };
         }
@@ -878,7 +881,6 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         type: chatData.type,
         name: chatData.name,
         avatar_url: (chat as any)?.avatar_url ?? null,
-        theme: chatData.theme,
         last_message_content: cachedForThisChat?.last_message_content,
         last_message_time: cachedForThisChat?.last_message_time,
         other_user_id: chatData.otherUser?.id,
@@ -1237,38 +1239,27 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // lib/imageCompression), so the preview, the upload and the saved copy
   // are all the small version.
   async function pickImage(file: File) {
+    if (unactivatedRef.current) { showError(NO_MEDIA_TEXT); return; }
     const compressed = await compressImage(file);
+    if (compressed.size > LOCKED_MEDIA_MAX_REAL_BYTES) { showError(new MediaTooBigError().message); return; }
     setSelectedFile(compressed);
     const reader = new FileReader();
     reader.onloadend = () => setImagePreview(reader.result as string);
     reader.readAsDataURL(compressed);
   }
 
-  async function uploadImage(file: File): Promise<string | null> {
-    try {
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${crypto.randomUUID()}.${fileExt}`;
-      const filePath = `uploads/${fileName}`;
-      const { error: uploadError } = await supabase.storage.from('chat-media').upload(filePath, file);
-      if (uploadError) throw uploadError;
-      const { data } = supabase.storage.from('chat-media').getPublicUrl(filePath);
-      return data.publicUrl;
-    } catch (error) {
-      console.error('Upload failed:', error);
-      return null;
-    }
-  }
-
-  const handleSendMessage = useCallback(async (e: React.FormEvent | React.KeyboardEvent, doc?: File) => {
+  const handleSendMessage = useCallback(async (e: React.FormEvent | React.KeyboardEvent, doc?: File, location?: string) => {
     e.preventDefault();
 
-    const messageContent = newMessage.trim();
+    // A location (Phase 4 A1) is its own message type; its content is a geo URI
+    // (lib/map/geo). It doesn't touch the typed draft or any picked attachment.
+    const messageContent = location ?? newMessage.trim();
 
     // Edit branch: the composer is editing an existing text message rather
     // than sending a new one. Update in place (content + is_edited) instead
     // of inserting — the other person gets it live via the UPDATE realtime
     // listener, and the "• Edited" footer lights up from is_edited.
-    if (editingMessage && user && chatInfo) {
+    if (editingMessage && user && chatInfo && !location) {
       if (!messageContent) return; // don't allow saving an empty edit
       const messageId = editingMessage.id;
       learnFromMessage(messageContent);
@@ -1307,26 +1298,53 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       showError(`Accounts that aren’t activated can send up to ${UNACTIVATED_MAX_CHARS} characters. Shorten it, or activate your account.`);
       return;
     }
-    if (messageContent) learnFromMessage(messageContent);
-    if ((!messageContent && !selectedFile && !audioBlob && !selectedVideo && !selectedDoc && !selectedGif) || !user || !chatInfo) return;
+    const isLocation = location != null;
+    if (e2eState?.kind === 'me_unactivated' && (isLocation || selectedFile || audioBlob || selectedVideo || selectedDoc || doc)) {
+      showError(NO_MEDIA_TEXT);
+      return;
+    }
+    if (messageContent && !isLocation) learnFromMessage(messageContent);
+    if ((!messageContent && !selectedFile && !audioBlob && !selectedVideo && !selectedDoc) || !user || !chatInfo) return;
 
-    const videoToUpload = selectedVideo;
+    // A location never carries the picked attachments with it (they stay in the composer).
+    const videoToUpload = isLocation ? null : selectedVideo;
     const videoUrlPreview = videoPreview;
     const tempId = crypto.randomUUID();
-    const fileToUpload = selectedFile;
-    const voiceToUpload = audioBlob;
+    const fileToUpload = isLocation ? null : selectedFile;
+    const voiceToUpload = isLocation ? null : audioBlob;
     const voicePreview = recordedAudioUrl;
-    const docToUpload = doc || selectedDoc;
-    const gifToSend = selectedGif;
+    const docToUpload = isLocation ? undefined : (doc || selectedDoc);
     const replyToId = replyingTo?.id ?? null;
+
+    // Photos, voice notes and documents are locked on this phone before they leave (Phase 4 4b / 4c). The file's
+    // id and key are made NOW and kept with the queued message, so a retry locks the identical file.
+    // (Videos stay on the old plain path until step 4d.)
+    const lockKind: 'image' | 'voice' | 'file' | 'video' | null = isLocation ? null : videoToUpload ? 'video' : voiceToUpload ? 'voice' : docToUpload ? 'file' : fileToUpload ? 'image' : null;
+    const lockSource: Blob | null = lockKind === 'video' ? videoToUpload : lockKind === 'voice' ? voiceToUpload : lockKind === 'file' ? docToUpload ?? null : lockKind === 'image' ? fileToUpload : null;
+    const lockIds = lockSource ? newFileIds() : null;
+    const photoInfo = lockKind === 'image' && fileToUpload ? await readPhotoInfo(fileToUpload) : null;
+    const vInfo: VideoInfo | null = lockKind === 'video' && videoToUpload
+      ? await (videoInfoRef.current?.blob === videoToUpload ? videoInfoRef.current.info : readVideoInfo(videoToUpload))
+      : null;
+    const lockRef: MediaRef | null = lockSource && lockIds ? makeMediaRef({
+      chatId: chatInfo.id,
+      ids: lockIds,
+      size: lockSource.size,
+      mime: lockKind === 'image' ? (lockSource.type || 'image/jpeg') : lockKind === 'video' ? (lockSource.type || 'video/mp4') : lockSource.type,
+      width: photoInfo?.width ?? vInfo?.width,
+      height: photoInfo?.height ?? vInfo?.height,
+      preview: photoInfo?.preview ?? vInfo?.preview,
+      duration: lockKind === 'voice' ? recordingDurationRef.current : vInfo?.duration,
+    }) : null;
 
     const tempMessage: MessageType = {
       id: tempId,
       chat_id: chatInfo.id,
       sender_id: user.id,
       content: docToUpload ? docToUpload.name : (voiceToUpload ? "Voice Note" : (messageContent || null)),
-      type: gifToSend ? "gif" : videoToUpload ? "video" : voiceToUpload ? "voice" : docToUpload ? "file" : (fileToUpload ? "image" : "text"),
-      media_url: gifToSend ? gifToSend : videoToUpload ? videoUrlPreview : voiceToUpload ? voicePreview : imagePreview,
+      type: isLocation ? "location" : videoToUpload ? "video" : voiceToUpload ? "voice" : docToUpload ? "file" : (fileToUpload ? "image" : "text"),
+      media_url: isLocation ? null : videoToUpload ? videoUrlPreview : voiceToUpload ? voicePreview : imagePreview,
+      media_ref: lockRef,
       reply_to_id: replyToId,
       is_edited: false,
       is_deleted: false,
@@ -1340,23 +1358,23 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     };
 
     setMessages(prev => [...prev, tempMessage]);
-    setNewMessage("");
-    setImagePreview(null);
-    setAudioBlob(null);
-    setSelectedFile(null);
-    setVideoPreview(null);
-    setSelectedVideo(null);
-    setSelectedDoc(null);
-    setSelectedGif(null);
+    if (!isLocation) {
+      setNewMessage("");
+      setImagePreview(null);
+      setAudioBlob(null);
+      setSelectedFile(null);
+      setVideoPreview(null);
+      setSelectedVideo(null);
+      setSelectedDoc(null);
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
     setReplyingTo(null);
-
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
     // Save the optimistic message right away so it survives a reload even if
     // the app closes mid-send, before we know whether it'll succeed.
     await localDB.messages.put(tempMessage);
 
-    const messageType = gifToSend ? "gif" : videoToUpload ? "video" : voiceToUpload ? "voice" : docToUpload ? "file" : (fileToUpload ? "image" : "text");
+    const messageType = isLocation ? "location" : videoToUpload ? "video" : voiceToUpload ? "voice" : docToUpload ? "file" : (fileToUpload ? "image" : "text");
     const mediaBlob: Blob | undefined = docToUpload || fileToUpload || voiceToUpload || videoToUpload || undefined;
     const mediaFileName =
       docToUpload?.name ||
@@ -1374,7 +1392,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         message_type: messageType,
         media_blob: mediaBlob,
         media_file_name: mediaFileName,
-        media_url: gifToSend || undefined,
+        media_ref: lockRef ?? undefined,
         reply_to_id: replyToId,
         created_at: tempMessage.created_at,
         attempts: 0,
@@ -1386,41 +1404,33 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     if (!navigator.onLine) {
       // Don't even attempt the network — go straight to the outbox.
       await queueForLater(new Error('Offline'));
-      setAudioBlob(null);
-      setRecordedAudioUrl(null);
-      setRecordingDuration(0);
+      if (!isLocation) {
+        setAudioBlob(null);
+        setRecordedAudioUrl(null);
+        setRecordingDuration(0);
+      }
       return;
     }
 
     try {
-      // Already-hosted media — no upload step needed, just send the URL.
-      let finalMediaUrl: string | null = gifToSend;
+      let finalMediaUrl: string | null = null;
 
-      if (gifToSend) {
-        // nothing to upload
-      } else if (docToUpload) {
-        const fileName = `${user.id}/docs/${Date.now()}_${docToUpload.name}`;
-        const { error: uploadError } = await supabase.storage.from('chat-docs').upload(fileName, docToUpload);
-        if (uploadError) throw uploadError;
-        const { data: urlData } = supabase.storage.from('chat-docs').getPublicUrl(fileName);
-        finalMediaUrl = urlData.publicUrl;
-      } else if (fileToUpload) {
-        finalMediaUrl = await uploadImage(fileToUpload);
-        if (!finalMediaUrl) throw new Error("Image upload failed");
-        // Keep our own copy, so the sender never downloads their own photo.
-        void saveMediaBlob(finalMediaUrl, fileToUpload, chatInfo.id);
-      } else if (voiceToUpload) {
-        const fileName = `${user.id}/${Date.now()}.wav`;
-        const { error: uploadError } = await supabase.storage.from('voice-notes').upload(fileName, voiceToUpload);
-        if (uploadError) throw uploadError;
-        const { data: urlData } = supabase.storage.from('voice-notes').getPublicUrl(fileName);
-        finalMediaUrl = urlData.publicUrl;
-      } else if (videoToUpload) {
-        const fileName = `${user.id}/videos/${Date.now()}_${(videoToUpload as any).name || 'video.mp4'}`;
-        const { error: uploadError } = await supabase.storage.from('chat-media').upload(fileName, videoToUpload);
-        if (uploadError) throw uploadError;
-        const { data: urlData } = supabase.storage.from('chat-media').getPublicUrl(fileName);
-        finalMediaUrl = urlData.publicUrl;
+      if (lockRef && lockSource && lockIds) {
+        // Locked on this phone, uploaded as locked bytes only. The id below is a LOCAL name for our own
+        // copy (never written to the server: media_url stays empty, the reference is inside the lock).
+        await lockAndUpload(lockSource, lockIds, {
+          chatId: chatInfo.id,
+          mime: lockRef.mime,
+          width: lockRef.width,
+          height: lockRef.height,
+          preview: lockRef.preview,
+          yieldEvery: yieldEveryFor(perfRef.current),
+        });
+        finalMediaUrl = lockedSrc(lockRef.path);
+        registerMediaRef(finalMediaUrl, lockRef);
+        // A photo: keep our own copy so the sender never downloads it. (Voice notes and documents are not kept
+        // in the photo cache; a voice note plays from its preview until the chat is reopened.)
+        if (lockKind === 'image') void saveMediaBlob(finalMediaUrl, lockSource, chatInfo.id);
       }
 
       // Locked on this phone before it leaves (encryption step 3b).
@@ -1430,14 +1440,13 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           content: messageContent || (docToUpload ? docToUpload.name : (voiceToUpload ? "Voice Note" : null)),
           replyToId: replyToId,
           fileName: docToUpload?.name ?? null,
-          // GIF link goes inside the lock (3c-c); uploads keep theirs until Phase 4.
-          mediaUrl: gifToSend ? finalMediaUrl : null,
+          mediaUrl: null,
+          media: lockRef,
         }),
         (fields) => supabase.from("messages").insert({
           id: tempId,
           chat_id: chatInfo.id,
           sender_id: user.id,
-          media_url: finalMediaUrl,
           ...fields,
         }),
         chatInfo.id,
@@ -1445,6 +1454,10 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
 
       if (error) throw error;
 
+      // The server accepted it: show "sent" NOW. Before, the indicator only changed when the realtime echo of
+      // our own message came back and was downloaded + unlocked again (about 3 s, sometimes more; #40).
+      // The echo still arrives later and refreshes the row (server time, profile) as before.
+      setMessages(prev => prev.map(m => (m.id === tempId && m.delivery_status === 'sending' ? { ...m, delivery_status: 'sent' } : m)));
       await localDB.messages.update(tempId, { delivery_status: 'sent', media_url: finalMediaUrl });
       // Flattened to match what LocalChat / ChatList actually reads — the previous
       // version wrote a nested `otherUser` object here instead, which silently
@@ -1461,9 +1474,11 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         last_message_id: tempId,
       });
 
-      setAudioBlob(null);
-      setRecordedAudioUrl(null);
-      setRecordingDuration(0);
+      if (!isLocation) {
+        setAudioBlob(null);
+        setRecordedAudioUrl(null);
+        setRecordingDuration(0);
+      }
     } catch (error) {
       // Unactivated Sweet ID account over its daily limit: the database said
       // no, so retrying would never work. Take the message back and explain.
@@ -1479,6 +1494,18 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         showError('Accounts that aren’t activated can send up to 50 characters per message.');
         return;
       }
+      if (error instanceof MediaTooBigError) {
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        await localDB.messages.delete(tempId);
+        showError(error.message);
+        return;
+      }
+      if (String((error as { message?: string })?.message ?? '').includes('SWEET_NO_MEDIA')) {
+        setMessages(prev => prev.filter(m => m.id !== tempId));
+        await localDB.messages.delete(tempId);
+        showError(NO_MEDIA_TEXT);
+        return;
+      }
       if (error instanceof E2eError && error.code === 'member_not_ready') {
         setMessages(prev => prev.filter(m => m.id !== tempId));
         await localDB.messages.delete(tempId);
@@ -1490,7 +1517,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       // automatically, and the user can also tap it to retry manually.
       await queueForLater(error);
     }
-  }, [newMessage, selectedFile, audioBlob, selectedVideo, selectedDoc, selectedGif, user, chatInfo, videoPreview, recordedAudioUrl, imagePreview, editingMessage, replyingTo, showError, e2eState]);
+  }, [newMessage, selectedFile, audioBlob, selectedVideo, selectedDoc, user, chatInfo, videoPreview, recordedAudioUrl, imagePreview, editingMessage, replyingTo, showError, e2eState]);
 
    useEffect(() => {
   // Ensure subscription definitions stay completely unconditional
@@ -1696,7 +1723,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // (in message order), starting at whichever one was tapped — same
   // prev/next browsing as the profile photo viewer.
   const handleViewMedia = useCallback((messageId: string) => {
-    const mediaMessages = messages.filter((m) => (m.type === 'image' || m.type === 'gif') && m.media_url);
+    const mediaMessages = messages.filter((m) => m.type === 'image' && m.media_url);
     const index = mediaMessages.findIndex((m) => m.id === messageId);
     if (index === -1) return;
     setMediaViewer({
@@ -1710,6 +1737,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   // Throttled typing broadcast — fires at most once per 2500ms
   const handleTyping = useCallback(async () => {
     if (!user || !chatInfo?.id) return;
+    // Get the keys ready while the user types, so the first send after a pause isn't slow (#40). Read-only, cheap.
+    void warmUpSending(user.id, chatInfo.id);
     const now = Date.now();
     if (now - lastTypingBroadcast.current < 2500) return;
     lastTypingBroadcast.current = now;
@@ -1903,6 +1932,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
 
   const handleMicClick = (e: React.MouseEvent) => {
     e.preventDefault();
+    if (!isRecording && unactivatedRef.current) { showError(NO_MEDIA_TEXT); return; }
     if (isRecording) stopRecording(); else startRecording();
   };
 
@@ -1947,12 +1977,10 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const handleConfirmLocation = (lat: number, lng: number) => {
-    const mapUrl = `https://maps.google.com/?q=${lat},${lng}`;
-    const messageText = `📍 My Location: ${mapUrl}`;
-    setNewMessage(messageText);
+  // Phase 4 A1: a real "location" message (geo URI inside the lock), never a maps link.
+  const handleConfirmLocation = (point: GeoPoint) => {
     setShowLocationPicker(false);
-    setTimeout(() => handleSendMessage(new Event('submit') as any), 100);
+    void handleSendMessage({ preventDefault() {} } as React.FormEvent, undefined, formatGeo(point));
   };
 
   const shareLocation = () => setShowLocationPicker(true);
@@ -1960,6 +1988,8 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (unactivatedRef.current) { showError(NO_MEDIA_TEXT); event.target.value = ''; return; }
+    if (file.size > LOCKED_MEDIA_MAX_REAL_BYTES) { showError(new MediaTooBigError().message); event.target.value = ''; return; }
     setSelectedDoc(file);
     event.target.value = '';
   };
@@ -1975,14 +2005,16 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       });
       return;
     }
-    if (input === 'LOCATION_START') { shareLocation(); return; }
-    if (input === 'VIDEO_START') { setIsRecordingVideoNote(true); return; }
-    if (typeof input === 'string' && input.startsWith('GIF_SELECT:')) {
-      setSelectedGif(input.slice('GIF_SELECT:'.length));
+    if ((input === 'LOCATION_START' || input === 'VIDEO_START' || input instanceof Blob || input instanceof File) && unactivatedRef.current) {
+      showError(NO_MEDIA_TEXT);
       return;
     }
+    if (input === 'LOCATION_START') { shareLocation(); return; }
+    if (input === 'VIDEO_START') { setIsRecordingVideoNote(true); return; }
     if (input instanceof Blob || input instanceof File) {
       if (input.type.includes('video')) {
+        if (input.size > LOCKED_MEDIA_MAX_REAL_BYTES) { showError(new MediaTooBigError().message); return; }
+        rememberVideo(input);
         setSelectedVideo(input);
         setVideoPreview(URL.createObjectURL(input));
       } else {
@@ -1992,7 +2024,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
     }
     setNewMessage(prev => prev + input);
     handleTyping();
-  }, [handleTyping]);
+  }, [handleTyping, showError]);
 
   const handleKeyboardDelete = useCallback(() => {
     setNewMessage(prev => prev.slice(0, -1));
@@ -2086,6 +2118,18 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
             onSelect={handleConfirmLocation}
           />
         </Suspense>
+        </div>
+      )}
+
+      {viewLocation && (
+        <div className="contents" style={panelStyle}>
+          <Suspense fallback={
+            <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60">
+              <div className="w-8 h-8 border-3 border-th-primary border-t-transparent rounded-full animate-spin" />
+            </div>
+          }>
+            <LocationViewer point={viewLocation.point} title={viewLocation.title} onClose={() => setViewLocation(null)} />
+          </Suspense>
         </div>
       )}
 
@@ -2347,6 +2391,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           onReply={handleReply}
           onJumpToReplied={jumpToMessage}
           onViewMedia={handleViewMedia}
+          onViewLocation={handleViewLocation}
           onRetry={handleRetryMessage}
         />
 
@@ -2383,23 +2428,6 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
           </div>
         )}
 
-        {selectedGif && (
-          <div className="relative inline-block mb-3 animate-in zoom-in-95 duration-200">
-            <div className="relative rounded-2xl overflow-hidden border-2 border-th-primary shadow-lg bg-black/5">
-              <img src={selectedGif} alt="GIF preview" className="max-h-32 w-auto object-cover" />
-              <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-black/60 rounded-md text-white text-[9px] font-black uppercase tracking-widest">
-                Gif
-              </span>
-              <button
-                type="button"
-                onClick={() => setSelectedGif(null)}
-                className="absolute top-1 right-1 p-1 bg-black/50 hover:bg-black/70 rounded-full text-white transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
 
         {imagePreview && (
           <div className="relative inline-block mb-3 animate-in zoom-in-95 duration-200">
@@ -2481,7 +2509,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
         <>
         {e2eState?.kind === 'me_unactivated' && (
           <p className={`max-w-6xl mx-auto text-xs px-2 pb-1 flex justify-between gap-2 ${newMessage.length > UNACTIVATED_MAX_CHARS ? 'text-red-600' : 'text-th-ink-soft'}`}>
-            <span>Not activated: up to {UNACTIVATED_MAX_CHARS} characters, not encrypted. Activate your account to unlock everything.</span>
+            <span>Not activated: text only, up to {UNACTIVATED_MAX_CHARS} characters, not encrypted. No photos, files, voice, video or places until you activate your account.</span>
             <span className="tabular-nums flex-shrink-0">{newMessage.length}/{UNACTIVATED_MAX_CHARS}</span>
           </p>
         )}
@@ -2578,7 +2606,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
               <button
                 type="button"
                 onClick={handleMicClick}
-                className={`p-3 rounded-full transition-all flex-shrink-0 relative ${
+                className={`p-3 rounded-full transition-all flex-shrink-0 relative ${e2eState?.kind === 'me_unactivated' && !isRecording ? 'opacity-40' : ''} ${
                   isRecording
                     ? 'bg-red-500 text-white scale-110 shadow-[0_0_15px_rgba(239,68,68,0.5)]'
                     : 'text-th-link bg-th-secondary hover:bg-th-card-hover'
@@ -2597,9 +2625,9 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
 
             <button
               type="submit"
-              disabled={(!newMessage.trim() && !selectedFile && !audioBlob && !selectedDoc && !selectedVideo && !selectedGif) || isRecording}
+              disabled={(!newMessage.trim() && !selectedFile && !audioBlob && !selectedDoc && !selectedVideo) || isRecording}
               className={`p-3 rounded-full transition-all active:scale-95 flex-shrink-0 ${
-                (newMessage.trim() || selectedFile || audioBlob || selectedDoc || selectedVideo || selectedGif)
+                (newMessage.trim() || selectedFile || audioBlob || selectedDoc || selectedVideo)
                   ? 'bg-gradient-to-r from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine shadow-md'
                   : 'bg-th-secondary text-th-ink-faint'
               }`}
@@ -2615,9 +2643,7 @@ export function ChatWindow({ chatId, onBack, onOpenGifPanel, myGifs, setMyGifs }
       {showSweetKeyboard && (
         <SweetKeyboard
           newMessage={newMessage}
-          myGifs={myGifs}
-          setMyGifs={setMyGifs}
-          onOpenGifPanel={onOpenGifPanel}
+          mediaBlocked={e2eState?.kind === 'me_unactivated'}
           onDocsClick={() => fileInputRef.current?.click()}
           onInput={handleKeyboardInput}
           onDelete={handleKeyboardDelete}

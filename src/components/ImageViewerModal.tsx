@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { X, ChevronLeft, ChevronRight, MoreVertical, Trash2, Download, Star, Heart } from 'lucide-react';
 import { ChatImage } from './ChatImage';
 import { openMediaInNewTab, resolveMediaUrl } from '../lib/signedMedia';
-import { isKeepsake, setKeepsake } from '../lib/mediaCache';
+import { acquireMediaUrl, isKeepsake, releaseMediaUrl, setKeepsake } from '../lib/mediaCache';
+import { isLockedSrc } from '../lib/e2e/lockedSrc';
 import { useNotify } from '../contexts/NotificationContext';
 import { usePanelThemeStyle } from '../theme/panelTheme';
 
@@ -79,8 +80,11 @@ export function ImageViewerModal({ images, initialIndex = 0, alt, onClose, onRem
   const hasActions = !!(onRemove || onSetMain);
 
   const handleDownload = async () => {
+    const src = images[index];
+    const locked = isLockedSrc(src);
     try {
-      const res = await fetch(await resolveMediaUrl(images[index]));
+      // A locked photo is saved from its on-device (unlocked) copy, never from the web.
+      const res = await fetch(locked ? await acquireMediaUrl(src, { touch: false }) : await resolveMediaUrl(src));
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -90,7 +94,9 @@ export function ImageViewerModal({ images, initialIndex = 0, alt, onClose, onRem
       a.click();
       a.remove();
       URL.revokeObjectURL(blobUrl);
+      if (locked) releaseMediaUrl(src);
     } catch {
+      if (locked) { releaseMediaUrl(src); setShowActions(false); return; }
       // Cross-origin fetch blocked or failed — fall back to just opening it,
       // still lets the user save it manually.
       openMediaInNewTab(images[index]);

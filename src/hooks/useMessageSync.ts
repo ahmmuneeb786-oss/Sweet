@@ -139,6 +139,7 @@ export function useMessageSync(userId: string | undefined) {
               is_edited: row.is_edited,
               is_deleted: row.is_deleted,
               media_url: row.media_url,
+              ...(row.media_ref ? { media_ref: row.media_ref } : {}),
             });
             // Reflect the edit/delete/status change in the open ChatWindow live.
             emitMessageStored(row.chat_id, row);

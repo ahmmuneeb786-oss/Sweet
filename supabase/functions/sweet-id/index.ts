@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4"
 import * as L from "./logic.ts"
 import * as A from "./attestation.ts"
 
@@ -25,7 +25,8 @@ import * as A from "./attestation.ts"
       password-change (Candy Key), password-change-request + approval-get / approval-decide
     Phone check (3e-d-2, signed in or not): attest-challenge -> { challengeId, challenge }
       attest-verify { challengeId, chain[], wantPass? } -> { level, reasons, passId? }
-      A phone needs a passId (not red) for candy-key-replace and recover-start.
+      A phone needs a passId (not red) for candy-key-replace, recover-start and keys-reset.
+    Reset my keys (3e-e, signed in, phone only): keys-reset-info, keys-reset
 
   The server never receives the password: only a login key the phone derives
   from it with Argon2id. Usernames are stored only as HMAC(pepper, username).
@@ -191,7 +192,7 @@ async function signup(req: Request, body: Record<string, unknown>) {
         login_verifier: await L.loginVerifier(p, loginKey),
         password_params: L.toB64url(params!),
       }),
-      admin.from("profiles").insert({ id: userId, username, display_name: displayName, is_online: false }),
+      admin.from("profiles").insert({ id: userId, username, display_name: displayName }),
     ])
     if (rows.some((r) => r.error)) throw new Error("insert failed")
     const more = await Promise.all([
@@ -1070,6 +1071,89 @@ async function candyKeyReplace(req: Request, userId: string, body: Record<string
   return json({ replaced: true })
 }
 
+// ---- Reset my keys (3e-e) -----------------------------------------------------------
+//
+// New account keys (next generation) + new master key + new Candy Key, made on
+// THIS phone. Needs: this phone (the session's own device, kind phone), the chip
+// check pass (not 🔴), the current password, this phone's fingerprint over the
+// exact new keys, the shared-phone PIN if on, and 72 h since the last reset.
+// The database part (sweet_keys_reset) is all or nothing: old public keys become
+// vouched history, recoveries / sign-ins / approvals are cancelled, this phone
+// continues as a new device row and every other device is signed out + removed.
+
+const KEY_RESET_HOURS = 72
+
+async function keysResetInfo(userId: string) {
+  const { data } = await admin.from("sweet_accounts").select("last_key_reset, identity_generation").eq("user_id", userId).single()
+  const last = data?.last_key_reset ? new Date(data.last_key_reset).getTime() : null
+  return json({
+    lastReset: data?.last_key_reset ?? null,
+    nextAt: last ? new Date(last + KEY_RESET_HOURS * 3600_000).toISOString() : null,
+    generation: data?.identity_generation ?? 1,
+  })
+}
+
+async function keysReset(req: Request, userId: string, body: Record<string, unknown>) {
+  const signPub = L.fromB64url(body.identitySignPub, 64)
+  const hybridPub = L.fromB64url(body.identityHybridPub, 2048)
+  const secrets = L.fromB64url(body.identitySecrets, 16384)
+  const vouch = L.fromB64url(body.vouch, 128)
+  const params = L.fromB64url(body.candyKeyParams, 64)
+  const lock = L.fromB64url(body.candyKeyLock, 256)
+  const login = L.fromB64url(body.candyKeyVerifier, 64)
+  const label = typeof body.deviceLabel === "string" ? L.fromB64url(body.deviceLabel, 1024) : null
+  if (
+    signPub?.length !== 32 || hybridPub?.length !== L.HYBRID_PUBLIC_KEY_BYTES || !secrets || secrets.length < 100 ||
+    vouch?.length !== 64 || !L.validArgon2Params(params) || !lock || lock.length < 60 || login?.length !== 32
+  ) return fail("bad_input")
+
+  // Only from the phone this session belongs to (never a computer, never another device's session).
+  const sid = L.sessionIdFromJwt(bearer(req))
+  const { data: me } = sid
+    ? await admin.from("sweet_devices").select("id, kind").eq("user_id", userId).eq("session_id", sid).maybeSingle()
+    : { data: null }
+  if (!me || me.kind !== "phone") return fail("not_a_phone", 403)
+
+  const { data: acct } = await admin.from("sweet_accounts").select("last_key_reset").eq("user_id", userId).single()
+  if (acct?.last_key_reset && Date.now() - new Date(acct.last_key_reset).getTime() < KEY_RESET_HOURS * 3600_000) {
+    return json({ error: "reset_cooldown", nextAt: new Date(new Date(acct.last_key_reset).getTime() + KEY_RESET_HOURS * 3600_000).toISOString() }, 429)
+  }
+
+  if (!await attestPassOk(body, userId)) return fail("attest_required", 403)
+  const cur = await checkCurrentPassword(userId, body.currentLoginKey)
+  if (cur !== "ok") return fail(cur === "locked" ? "locked" : "wrong_password", 403)
+  if (body.approverDeviceId !== me.id) return fail("bad_signature")
+  const detail = await L.sha256(L.concat(signPub, hybridPub, await L.sha256(secrets), await L.sha256(lock), vouch))
+  if (!await phoneSigned(userId, body, "keys-reset", detail)) return fail("bad_signature")
+  const pin = await checkPin(userId, body.pinKey)
+  if (pin.result !== "ok") return pinFail(pin)
+
+  const p = await peppers()
+  const { data: newDevice, error } = await admin.rpc("sweet_keys_reset", {
+    p_user: userId,
+    p_old_device: me.id,
+    p_session: sid,
+    p_sign_pub: L.toB64url(signPub),
+    p_hybrid_pub: L.toB64url(hybridPub),
+    p_secrets: L.toB64url(secrets),
+    p_vouch: L.toB64url(vouch),
+    p_candy_params: L.toB64url(params!),
+    p_candy_lock: L.toB64url(lock),
+    p_candy_verifier: await L.candyVerifier(p, login),
+    p_label: label ? L.toB64url(label) : null,
+  })
+  if (error) {
+    const msg = error.message ?? ""
+    if (msg.includes("reset_cooldown")) return fail("reset_cooldown", 429)
+    console.error("sweet-id keys-reset", msg)
+    return fail("server_error", 500)
+  }
+  // The database's own clock: phones compare it with chat keys' server times
+  // (a wrong phone clock must never decide which chat keys are "before the reset").
+  const { data: after } = await admin.from("sweet_accounts").select("last_key_reset").eq("user_id", userId).single()
+  return json({ deviceId: newDevice, resetAt: after?.last_key_reset ?? new Date().toISOString() })
+}
+
 async function passwordInfo(userId: string) {
   const { data } = await admin.from("sweet_accounts").select("password_params, candy_key_params").eq("user_id", userId).single()
   const { count } = await admin.from("sweet_devices").select("id", { count: "exact", head: true })
@@ -1232,7 +1316,9 @@ serve(async (req) => {
       case "password-change":
       case "password-change-request":
       case "approval-get":
-      case "approval-decide": {
+      case "approval-decide":
+      case "keys-reset-info":
+      case "keys-reset": {
         const userId = await signedInUser(req)
         if (!userId) return fail("unauthorized", 401)
         switch (body.action) {
@@ -1259,6 +1345,8 @@ serve(async (req) => {
           case "password-change-request": return await passwordChangeRequest(req, userId, body)
           case "approval-get": return await approvalGet(req, userId, body)
           case "approval-decide": return await approvalDecide(req, userId, body)
+          case "keys-reset-info": return await keysResetInfo(userId)
+          case "keys-reset": return await keysReset(req, userId, body)
           default: return await deviceLogout(req, userId)
         }
       }

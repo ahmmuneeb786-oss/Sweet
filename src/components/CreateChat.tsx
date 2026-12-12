@@ -3,6 +3,7 @@ import { X, Search, MessageCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { localDB } from '../db';
+import { ensureDirectChat } from '../lib/directChat';
 import { useNotify } from '../contexts/NotificationContext';
 import { usePresence } from '../hooks/usePresence';
 import { OfflineBadge } from './OfflineBadge';
@@ -18,7 +19,6 @@ interface Friend {
   username: string;
   display_name: string;
   avatar_url: string | null;
-  is_online: boolean;
 }
 
 export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
@@ -48,8 +48,7 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
           id: p.id,
           username: p.username,
           display_name: p.display_name,
-          avatar_url: p.avatar_url,
-          is_online: false // Default to offline status when device is offline
+          avatar_url: p.avatar_url
         }));
         setFriends(fallbackList);
         return;
@@ -64,8 +63,7 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
             id,
             username,
             display_name,
-            avatar_url,
-            is_online
+            avatar_url
           )
         `)
         .eq('user_id', user.id);
@@ -78,8 +76,7 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
             id: p.id,
             username: p.username,
             display_name: p.display_name,
-            avatar_url: p.avatar_url,
-            is_online: p.is_online
+            avatar_url: p.avatar_url
           }));
 
         setFriends(friendsList);
@@ -102,8 +99,7 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
         id: p.id,
         username: p.username,
         display_name: p.display_name,
-        avatar_url: p.avatar_url,
-        is_online: false
+        avatar_url: p.avatar_url
       })));
     } finally {
       setLoading(false);
@@ -114,38 +110,10 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
     if (!user) return;
 
     try {
-      const sortedIds = [user.id, friendId].sort();
-      const consistentRoomId = `${sortedIds[0]}_${sortedIds[1]}`;
-
-      // 🛑 STEP A: ADD THIS NEW LINE TO CAPTURE FRIEND INFORMATION FROM LIVE STATE
+      // Chat + both people made on the server BEFORE it opens (also repairs a
+      // half-made chat). See lib/directChat.ts (bug found 2026-11-28).
+      const consistentRoomId = await ensureDirectChat(user.id, friendId);
       const targetedFriend = friends.find(f => f.id === friendId);
-
-      let { data: existingChat } = await supabase
-        .from('chats')
-        .select('*')
-        .eq('id', consistentRoomId)
-        .maybeSingle();
-
-      if (!existingChat) {
-        const { data: newChat, error: chatError } = await supabase
-          .from('chats')
-          .insert({
-            id: consistentRoomId,
-            type: 'direct',
-            updated_at: new Date().toISOString()
-          })
-          .select()
-          .single();
-
-        if (chatError) throw chatError;
-
-        await supabase.from('chat_participants').insert([
-          { chat_id: consistentRoomId, user_id: sortedIds[0] },
-          { chat_id: consistentRoomId, user_id: sortedIds[1] }
-        ]);
-
-        existingChat = newChat;
-      }
 
       // This tells your phone's memory to cache the conversation layout row.
       // Flattened to match LocalChat — a nested `otherUser` object here
@@ -158,9 +126,8 @@ export function CreateChat({ theme, onClose, onChatCreated }: CreateChatProps) {
         ...existingRow,
         id: consistentRoomId,
         type: 'direct',
-        name: existingChat.name || (targetedFriend ? targetedFriend.display_name : 'Chat'),
-        avatar_url: existingChat.avatar_url || targetedFriend?.avatar_url || null,
-        theme: existingChat.theme || 'light',
+        name: targetedFriend ? targetedFriend.display_name : 'Chat',
+        avatar_url: targetedFriend?.avatar_url || null,
         ...(existingRow?.last_message_time
           ? {}
           : { last_message_content: "No messages yet... 👋", last_message_time: new Date().toISOString() }),

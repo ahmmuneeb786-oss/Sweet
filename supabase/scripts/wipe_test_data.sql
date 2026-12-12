@@ -24,6 +24,7 @@ BEGIN;
 -- TRUNCATE skips row triggers, so the official-chat guards don't block it.
 TRUNCATE
   -- encrypted chats (Phase 3)
+  public.e2e_identity_history,
   public.chat_key_bundles,
   public.chat_receipts,
   public.chat_reactions,

@@ -236,12 +236,14 @@ export function epochNeeded(
   current: EpochInfo | null,
   members: string[],
   now: number,
-  opts: { protective?: boolean; chainUsedUp?: boolean } = {},
+  opts: { protective?: boolean; chainUsedUp?: boolean; resetAt?: number | null } = {},
 ): EpochReason | null {
   if (!current) return 'first';
   const a = [...new Set(members)].sort().join(',');
   const b = [...new Set(current.members)].sort().join(',');
   if (a !== b) return 'member';
+  // "Reset my keys" (3e-e): every chat key made before my reset is replaced on my next send.
+  if (opts.resetAt && current.createdAt < opts.resetAt) return 'reset';
   const life = opts.protective ? PROTECTIVE_EPOCH_LIFETIME_MS : EPOCH_LIFETIME_MS;
   // Protective (rooted phone) keys are saved as plain `time` too: the reason is
   // visible to the server and the other members, and must not reveal a rooted

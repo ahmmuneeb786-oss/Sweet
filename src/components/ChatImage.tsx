@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ImageOff } from 'lucide-react';
 import { acquireMediaUrl, peekMediaUrl, releaseMediaUrl } from '../lib/mediaCache';
 import { resolveMediaUrl } from '../lib/signedMedia';
+import { isLockedSrc } from '../lib/e2e/lockedSrc';
+import { usePerformance } from '../contexts/PerformanceContext';
 
 interface ChatImageProps {
   src: string;
@@ -16,6 +18,8 @@ interface ChatImageProps {
   // false = showing it doesn't count as the user viewing it (storage
   // manager grids), so it doesn't change what cleanup removes first.
   countAsView?: boolean;
+  // A tiny picture (data: link) of a locked photo, shown blurred in the box until the real one is ready.
+  preview?: string | null;
 }
 
 /**
@@ -30,7 +34,8 @@ export function ChatImage(props: ChatImageProps) {
   return <ChatImageInner key={props.src} {...props} />;
 }
 
-function ChatImageInner({ src, alt, className, placeholderClassName = 'h-48 w-full', eager = false, onClick, countAsView = true }: ChatImageProps) {
+function ChatImageInner({ src, alt, className, placeholderClassName = 'h-48 w-full', eager = false, onClick, countAsView = true, preview = null }: ChatImageProps) {
+  const { perfLevel } = usePerformance();
   // data:/blob: previews of a photo being sent are already local.
   const isRemote = /^https?:/.test(src);
   const [url, setUrl] = useState<string | null>(() => (isRemote ? peekMediaUrl(src) : src));
@@ -70,6 +75,9 @@ function ChatImageInner({ src, alt, className, placeholderClassName = 'h-48 w-fu
       }
       acquired = true;
       setUrl(resolved);
+    }).catch(() => {
+      // A locked photo that can't be opened (offline and never saved, or changed on the server).
+      if (!cancelled) setFailed(true);
     });
     return () => {
       cancelled = true;
@@ -87,7 +95,14 @@ function ChatImageInner({ src, alt, className, placeholderClassName = 'h-48 w-fu
   }
 
   if (!url) {
-    return <div ref={holderRef} onClick={onClick} role="img" aria-label={alt} className={`${placeholderClassName} bg-th-primary/10`} />;
+    return (
+      <div ref={holderRef} onClick={onClick} role="img" aria-label={alt} className={`${placeholderClassName} bg-th-primary/10 relative overflow-hidden`}>
+        {/* Blurred preview only at the full effects level (a blur costs the screen's chip); otherwise a plain colour. */}
+        {preview && perfLevel === 'full' && (
+          <img src={preview} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-125" style={{ filter: 'blur(10px)' }} />
+        )}
+      </div>
+    );
   }
 
   return (
@@ -99,8 +114,8 @@ function ChatImageInner({ src, alt, className, placeholderClassName = 'h-48 w-fu
       onClick={onClick}
       // The saved copy failed to display → try the network (signed) URL once, then give up.
       onError={() => {
-        if (triedNetworkRef.current) {
-          setFailed(true);
+        if (triedNetworkRef.current || isLockedSrc(src)) {
+          setFailed(true); // a locked photo has no web address to retry
           return;
         }
         triedNetworkRef.current = true;
