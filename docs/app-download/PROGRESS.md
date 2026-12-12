@@ -1,11 +1,11 @@
 # App download (web "Get the Android app" button): progress
 
-Last updated: 2026-12-12 (session start: plan agreed, nothing built yet).
+Last updated: 2026-12-12 (UI + system code written and unit-tested; release APK build being tested; nothing uploaded, migration not pasted yet).
 
 ## How to read this file
 - **This file is the source of truth** for the download feature. Plan + decisions + status all live here.
 - **Never decide something on the owner's behalf.** If it isn't written under "Decisions", ask.
-- Tests: [TESTING.md](TESTING.md). Related: [../DEV_SETUP.md](../DEV_SETUP.md), [../SESSION_LOG.md](../SESSION_LOG.md), [../TESTING.md](../TESTING.md), [../OPEN_PROBLEMS.md](../OPEN_PROBLEMS.md).
+- Every move + decision: [LOG.md](LOG.md). Publishing + later updates: [LATER_UPDATES.md](LATER_UPDATES.md). Tests: [TESTING.md](TESTING.md). Related: [../DEV_SETUP.md](../DEV_SETUP.md), [../SESSION_LOG.md](../SESSION_LOG.md), [../TESTING.md](../TESTING.md), [../OPEN_PROBLEMS.md](../OPEN_PROBLEMS.md).
 
 ## Goal
 A download button in the **web version** that gives users the Android app (APK).
@@ -41,16 +41,16 @@ A download button in the **web version** that gives users the Android app (APK).
 
 ## Status
 - [x] Plan agreed with owner
-- [ ] 1 Bucket migration
-- [ ] 2 Release APK built
-- [ ] 3 latest.json format
-- [ ] 4 publish script
-- [x] 5 UI built first (owner asked UI before system), reads data through src/lib/appRelease.ts (stub: "not published"); NOT yet visually checked
+- [x] 1 Bucket migration written (NOT pasted yet)
+- [x] 2 Release APK built + dry-run clean (not uploaded, not installed)
+- [x] 3 latest.json format + website loader (20 tests)
+- [x] 4 publish script + APK inspector (17 tests); not run against real Supabase
+- [x] 5 UI built first (owner asked UI before system), reads data through src/lib/appRelease.ts (now the real loader); NOT yet visually checked
 - [ ] 6 Verification (test list: [TESTING.md](TESTING.md))
-- [ ] 7 Docs
+- [x] 7 Docs: LOG.md (every move + decision), LATER_UPDATES.md (how to publish each update)
 
 ## Not verified / open
 - UI written and type-checks, but not yet looked at in a browser (no screenshots at full/reduced/minimal, no Android-browser check).
 - Dev preview: in a dev build set localStorage `sweet-appdl-demo` to `ready` or `loading` to see the other states.
-- System (steps 1-4) not started; the UI shows "not published" until then.
+- System code is written but never run against the real Supabase: needs the owner to paste the migration, then a real publish + phone install (TESTING P1-P9).
 - Unrelated existing TS error: FriendList.tsx(88) unused `isOnline` (from earlier uncommitted work).
