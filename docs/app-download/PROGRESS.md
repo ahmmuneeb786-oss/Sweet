@@ -1,6 +1,6 @@
 # App download (web "Get the Android app" button): progress
 
-Last updated: 2026-12-12 (UI + system code written and unit-tested; release APK build being tested; nothing uploaded, migration not pasted yet).
+Last updated: 2026-12-12 (UI + system code written and unit-tested; release APK build being tested; nothing uploaded, migration pasted and bucket checked).
 
 ## How to read this file
 - **This file is the source of truth** for the download feature. Plan + decisions + status all live here.
@@ -41,12 +41,12 @@ A download button in the **web version** that gives users the Android app (APK).
 
 ## Status
 - [x] Plan agreed with owner
-- [x] 1 Bucket migration written (NOT pasted yet)
+- [x] 1 Bucket migration written + pasted by owner + checked from outside
 - [x] 2 Release APK built + dry-run clean (not uploaded, not installed)
 - [x] 3 latest.json format + website loader (20 tests)
 - [x] 4 publish script + APK inspector (17 tests); not run against real Supabase
 - [x] 5 UI built first (owner asked UI before system), reads data through src/lib/appRelease.ts (now the real loader); NOT yet visually checked
-- [ ] 6 Verification (test list: [TESTING.md](TESTING.md))
+- [ ] 6 Verification (P1 mostly done) (test list: [TESTING.md](TESTING.md))
 - [x] 7 Docs: LOG.md (every move + decision), LATER_UPDATES.md (how to publish each update)
 
 ## Not verified / open
@@ -54,3 +54,14 @@ A download button in the **web version** that gives users the Android app (APK).
 - Dev preview: in a dev build set localStorage `sweet-appdl-demo` to `ready` or `loading` to see the other states.
 - System code is written but never run against the real Supabase: needs the owner to paste the migration, then a real publish + phone install (TESTING P1-P9).
 - Unrelated existing TS error: FriendList.tsx(88) unused `isOnline` (from earlier uncommitted work).
+
+## Where we stopped (2026-12-12)
+Built and committed by the owner: UI, bucket migration (pasted, bucket checked), APK inspector, publish script, docs.
+**Waiting for:** the owner to fix sign-up so login works on mobile web (separate task, not part of this feature).
+**Then, in order:**
+1. Deploy the website with the new button.
+2. Look at the UI in a browser (TESTING A-E) now that login works.
+3. Build a fresh release APK from the fixed code (LATER_UPDATES "Every release"), `--dry-run`, then publish with the owner's service key (typed by the owner only).
+4. Test on a real Android phone (TESTING P3-P9), then mark step 6 done.
+Do NOT publish an APK built before sign-up is fixed.
+The sign-up fix is planned (not built) in [../signup/TASK_WEB_ACTIVATION.md](../signup/TASK_WEB_ACTIVATION.md): a useful "finish in the app" screen on web + a heads-up on the Sign Up tab. It is NOT a login bug: activation is app-only by design.

@@ -79,6 +79,6 @@ adb shell monkey -p com.sweet.app -c android.intent.category.LAUNCHER 1
 - **RLS policies must never read server-only tables** (`sweet_devices`, `sweet_accounts`, ...). The check runs as the signed-in user and fails with "permission denied". Put the check in a small SECURITY DEFINER function that answers yes/no.
 - **Never write regexes or backslashes through bash heredocs or `node -e`.** The backslashes get eaten: `^Bearer\s+` turned into `^Bearers+` and broke device sessions. Use the file editor tools instead, and add a test for anything that parses text.
 - Check edge functions with `npx esbuild supabase/functions/sweet-id/index.ts --format=esm > /dev/null`.
-- `npm run lint` is broken (package `"type": "commonjs"`), see OPEN_PROBLEMS.md.
+- `npm run lint` runs since 2026-12-13 (config renamed to `eslint.config.mjs`) but reports 136 old problems (87 errors, 49 warnings); none block the app. Don't bulk-fix them, see OPEN_PROBLEMS.md #6.
 - **Tests with toy data hide real bugs (2026-12-05).** The locked-photo check allowed chat ids up to 64 characters; real direct-chat ids are 73, so the first real photo failed and sat as "Saved" while all tests were green (they used `chat-1`). Use real-length ids/sizes in tests, test the limit and limit + 1, and run the real flow before handing over.
 - `String.replace("...$/", ...)` and `tsc -p .`: a replacement text containing `$/` can silently not apply, and `tsc -p .` checks nothing in this repo (`files: []`). Use `npm run typecheck`, and re-read a file after a scripted edit.

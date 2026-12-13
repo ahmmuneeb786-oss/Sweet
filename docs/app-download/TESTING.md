@@ -65,4 +65,5 @@ Mark each line with the date and result when you run it.
 - P9 Real-shaped data: a 14+ MB file downloads fully (compare the checksum after download).
 
 ## Results log
+- 2026-12-12 P1 (partly): with the public key, upload, delete and list in `app-downloads` are all refused; read of a missing file gives "Object not found" (bucket exists, public). Done by the assistant with curl. Still open: P2 wrong-type/oversize refusal (needs service key), P3-P9.
 (nothing run yet)

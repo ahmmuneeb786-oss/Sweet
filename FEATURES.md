@@ -1,295 +1,124 @@
-# Sweet Messaging App - Complete Feature List
+# Sweet - Feature List
 
-## Overview
-Sweet is a modern, real-time messaging application with a sweet UI built with React, TypeScript, Tailwind CSS, and Supabase.
+What Sweet does today, and which files implement each feature. Last verified against the code: **2026-12-13**.
 
-## Implemented Features
+Status words: **Working** (built and used), **Built, tests pending** (code exists; some manual tests are still open, see [docs/OPEN_PROBLEMS.md](docs/OPEN_PROBLEMS.md)), **Not built**.
 
-### 1. Authentication & User Management
-- Email/password signup and login
-- Username validation (A-Z, a-z, 0-9, -, _)
-- Real-time username availability checking
-- Password strength indicator (Weak/Medium/Strong)
-- Show/hide password toggles
-- Confirm password matching
-- Forgot password functionality
-- Automatic "Saved Messages" chat creation on signup
-- Online/offline status tracking
-- Last seen timestamp updates
+Related: [README.md](README.md) · [BUILD_SUMMARY.md](BUILD_SUMMARY.md) (architecture) · [PROJECT_RULES.md](PROJECT_RULES.md)
 
-### 2. User Profiles
-- Profile pictures with gradient fallbacks
-- Display name and unique username
-- Bio section (max 250 characters)
-- Online/offline status indicator
-- Last seen timestamp
-- Profile editing from settings
-- Avatar preview
+---
 
-### 3. Dashboard & Chat List
-- Chat list with search functionality
-- Last message preview
-- Message timestamps
-- Unread message indicators
-- Online status display with green dot
-- Profile pictures for all contacts
-- Add Chat button (floating button)
-- Friends list quick access
-- Settings menu
+## 1. Accounts: Sweet ID
+There is **no email**. An account is a username + display name + password. The password never leaves the phone (Argon2id turns it into keys on the device).
 
-### 4. Friend System
-- Search users by username or display name
-- Send friend requests
-- Accept/reject friend requests
-- Friend list management
-- Online status tracking for friends
-- Friend profile viewing
-- Remove friends functionality
-- Block/unblock users
+| Feature | Status | Where |
+|---|---|---|
+| Sign up (username check, password strength meter) | Working | `pages/Auth.tsx`, `lib/sweetId/client.ts`, edge function `sweet-id` |
+| Log in with username + password + phone fingerprint chip | Working | `lib/sweetId/client.ts`, `finishLogin.ts`, `native/biometric.ts` |
+| Activation on an Android phone (fingerprint or screen lock, then 12-word **Candy Key**) | Working | `components/sweetId/ActivationFlow.tsx`, `lib/sweetId/accountKeys.ts`, `candyKey.ts` |
+| Reminder until activated; unactivated accounts are **deleted after 7 days** | Working | `ActivationReminder.tsx`, SQL cron `sweet-delete-unactivated` |
+| **Candy Match**: approve a new device from an activated phone by comparing 4 candies | Working | `lib/sweetId/candyMatch.ts`, `NewDeviceWaiting.tsx`, `DeviceRequestCard.tsx` |
+| **Recovery** ("lost my devices / forgot password") with Candy Key and a 24-hour wait | Working | `lib/sweetId/recovery.ts`, `RecoveryFlow.tsx`, `RecoveryWaiting.tsx` |
+| Devices tab (max 2 phones + 2 computers), rename, remove, log out | Working | `components/sweetId/DevicesTab.tsx`, `LogoutSheet.tsx` |
+| Shared phone PIN, new Candy Key, change password (with Candy Key or approval from another device) | Working | `lib/sweetId/security.ts`, `PinSetupSheet.tsx`, `ChangePasswordSheet.tsx`, `NewCandyKeyFlow.tsx` |
+| **Reset my keys** (72-hour cooldown) | Built, tests pending (#29) | `lib/sweetId/keyReset.ts`, `ResetKeysFlow.tsx` |
+| Phone hardware-key attestation and rooted-phone detection (warnings, protective mode) | Working | `lib/sweetId/attest.ts`, `lib/native/integrity.ts`, `PhoneTrust.tsx`, `RootedDeviceWarning.tsx` |
+| Limits for unactivated accounts (10 messages/24 h, 1 friend request ever, 1 friend, 50 characters, no media) | Working | DB triggers (migration `sweet_id_limits_pin`), `lib/e2e/messages.ts` |
+| Official "Sweet" chat that carries approval cards | Working | `lib/sweetId/official.ts`, `components/sweetId/*Card.tsx` |
+| Sign-up on the **web** cannot finish activation (needs a phone) | Task planned, not built | [docs/signup/](docs/signup/) |
 
-### 5. Chat Features
-- 1-to-1 direct messaging
-- Real-time message delivery
-- Typing indicators (with animation)
-- Online/offline status in chat header
-- Last seen timestamps
-- Theme-based chat headers (gradient colors)
-- Message history loading
-- Auto-scroll to latest messages
+## 2. Friends and chats
+| Feature | Status | Where |
+|---|---|---|
+| Friend requests: send, accept, reject, remove | Working | `components/FriendList.tsx` |
+| Chat list with search, unread counts, mute (8 h / 1 week / forever) | Working | `ChatList.tsx`, `lib/chatMute.ts` |
+| One-to-one chats (id is the two user ids sorted and joined, 73 characters) | Working | `lib/directChat.ts`, `CreateChat.tsx` |
+| **Saved Messages** (chat with yourself, id `self-<uid>`) | Working | `lib/selfChat.ts` |
+| Group chats | Not built | |
+| Typing indicator, online dot, last seen | Working, with known issues (#36) | `ChatWindow.tsx`, `hooks/usePresence.ts`, `hooks/useHeartbeat.ts` |
+| Profile: avatar, photo gallery, bio, display name | Working | `ProfileSidebar.tsx`, `UserProfileView.tsx` |
+| Search inside a chat | Working | `ChatWindow.tsx` |
+| Clear chat | **Broken** (#15) | `ChatMenu.tsx` |
+| Forward messages | Not built (#11) | |
+| Privacy settings (who can add you, last-seen and photo visibility) | Partly working; real Privacy tab is Phase 8 | `Settings.tsx`, table `privacy_settings` |
 
-### 6. Message Features
-- Text messages with wrapping
-- Message reactions (❤️ 👍 😆 😢 🔥)
-- Add/remove reactions in real-time
-- Reaction counts
-- Message deletion (self only)
-- Delete for self functionality
-- Edited message indicators
-- Emoji picker panel (12+ sweet and standard emojis)
-- Emoji button support
-- Copy message text
-- Star/favorite messages (UI ready)
-- Forward messages (UI ready)
-- Reply to messages (UI ready)
-- Long-press menu (desktop context menu)
-- Message actions panel
+## 3. Messages
+| Feature | Status | Where |
+|---|---|---|
+| **End-to-end encrypted text** (server stores only ciphertext) | Working, Phase 3 not fully tested | `lib/e2e/messages.ts`, `codec.ts`, `keyring.ts` |
+| Reply, edit marker, delete for me, **delete for everyone** (erases the stored bytes) | Working | `Message.tsx`, `lib/hiddenMessages.ts`, `ChatWindow.tsx` |
+| Encrypted **reactions** (one encrypted row per person per chat) | Working | `lib/e2e/reactions.ts`, `reactionCodec.ts` |
+| Encrypted **read ticks** (one tick = sent, two = read; there is no "delivered") | Working | `lib/e2e/receipts.ts`, `receiptCodec.ts` |
+| Offline sending: messages wait in an outbox ("Saved" icon) and send in order when online | Working | `hooks/useOfflineSync.ts`, `db.ts` (`pendingMessages`) |
+| Photos, voice notes, documents, videos, video notes: **locked in 64 KiB pieces** (max about 44 MB), stored in the private bucket | Built, partly tested (Phase 4 B) | `lib/e2e/mediaFiles.ts`, `lib/crypto/media.ts`, `ChatImage.tsx`, `video/VideoBubble.tsx` |
+| Video player (seek, speed, double-tap skip, PiP, fullscreen) | Working | `components/video/VideoPlayer.tsx`, `lib/videoPlayer.ts` |
+| Location messages on Sweet's **own offline map** | Working (#35 done) | `LocationPicker.tsx`, `map/*`, `lib/map/*` |
+| Offline copies of videos, voice notes, documents | Not built (planned #45, #41, #43) | |
+| Documents cannot be opened inside the phone app | Open decision (#47) | |
+| GIFs | **Removed on purpose** (privacy); own GIF system maybe later (#33) | |
+| Own on-screen keyboard with word prediction (learns only from your own sent messages) | Working | `SweetKeyboard.tsx`, `predictionService.ts` |
+| Voice/video **calls** | **Not working**; own call server planned (#34) | `CallOverlay.tsx`, `hooks/useCall.ts` (WebRTC, STUN only) |
+| Disappearing messages | Not built (Phase 8) | |
 
-### 7. Message Status
-- Sending status indicator (🕒)
-- Delivery status tracking
-- Failed message indication
-- Retry failed messages
-- Message retry with automatic connection recovery
+## 4. Encryption and trust
+| Feature | Status | Where |
+|---|---|---|
+| Per-chat epoch keys and per-device message chains | Working | `lib/e2e/keys.ts`, `keyring.ts` |
+| **Refresh keys** button (1 h cooldown per chat) | Built, test pending (#21) | `lib/e2e/refresh.ts`, `ChatMenu.tsx` |
+| **Key-change warning** and **Candy Check** (compare a 6-emoji + 10-character code with your friend) | Built, tests pending (#31) | `lib/e2e/pins.ts`, `contactSecurity.ts`, `candyCheck.ts`, `ChatSecurity.tsx` |
+| Key archive packing (old key copies packed into one sealed bundle) | Built, test pending (#23) | `lib/e2e/keyArchive.ts`, `keyBundle.ts` |
+| Re-lock of old plaintext messages after activation | Built, test pending (#30) | `lib/e2e/relockOld.ts` |
+| "Messages are end-to-end encrypted" explainer (owner-approved wording) | Working | `E2eInfoSheet.tsx` |
+| Real deletion of stored locked files (4e) | Postponed (#46) | |
+| Dropping the old `messages.media_url` and wiping old plaintext files (4f) | Draft only | `docs/encryption/PHASE4F_DRAFT_migration16.sql` |
+| Encrypted profiles/usernames (Phase 5), native push (Phase 6), Privacy tab (Phase 8) | Not started | |
 
-### 8. Real-Time Features
-- WebSocket subscriptions via Supabase
-- Real-time message updates
-- Live typing indicators
-- Online status synchronization
-- Last seen auto-updates
-- Chat participant tracking
-- Instant reaction updates
+## 5. Locks
+| Feature | Status | Where |
+|---|---|---|
+| **App Lock**: fingerprint, face, or an app password (password is always available) | Working | `AppLockGate.tsx`, `AppLockSettings.tsx`, `lib/appLock.ts` |
+| **Locked Chats vault**: PIN, password, face or fingerprint; locked chats leave the main list and are hidden from notifications | Working | `VaultGate.tsx`, `LockedChatsPanel.tsx`, `LockedChatsSettings.tsx`, `lib/vault.ts` |
+| Face scan (on-device, face-api.js) | Working | `StrictLock.tsx`, `lib/faceModels.ts` |
+| Wrong-try limiter (5 free tries, then 30 s up to 1 h; device-side only) | Working | `lib/vaultAttempts.ts` |
+| Screenshot/screen-recording blocking | Not built (#25) | |
 
-### 9. Chat Management
-- Chat menu (three-dot icon)
-- Search messages within conversation
-- Mute chat (8 hours, 1 week, forever)
-- Clear chat history
-- View profile from chat
-- Lock chat button (UI ready)
-- Chat theme customization
-- Message search functionality
+## 6. Notifications ("Sweet Whispers")
+| Feature | Status | Where |
+|---|---|---|
+| Web Push for messages and friend requests (one row per device; service worker shows them) | Working | `sw/sw.ts`, `services/PermissionManager.ts`, edge function `send-sweet-push` |
+| Categories, **peek privacy** (full / sender only / secret), muted chats | Working | `components/notifications/NotificationsTab.tsx`, `lib/notificationPrefs.ts` |
+| **Bedtime Jars** (quiet hours that hold messages from chosen people and deliver a digest) | Working | `JarsView.tsx`, `lib/jars.ts`, cron `sweet-jar-digest` |
+| **Heartbeat Tap** (a vibration pattern per person) | Working | `HeartbeatView.tsx`, `lib/heartbeat.ts` |
+| **Sweet Pulse** ("send me a test candy": checks every step of the pipeline and repairs it) | Working | `PulseCard.tsx`, `lib/sweetPulse.ts` |
+| "Your devices" list for push | Postponed | |
+| Native (non-web) push for the Android app | Not started (Phase 6) | |
 
-### 10. Settings Panel
-- Account Settings
-  - Edit display name
-  - Change username
-  - Update bio
-  - Profile picture management
-- Privacy Settings
-  - Last seen visibility (Everyone/Friends/Nobody)
-  - Profile photo visibility
-  - Who can add you
-- Notification Settings
-  - Message notifications toggle
-  - Friend request notifications
-  - Call notifications
-  - Mute all toggle
-- Theme Settings
-  - App theme (Light/Dark/sweet)
-  - Chat theme selection (Love/Best Friend/Friend/Default)
-- Storage & Media
-  - Storage usage display
-  - Clear cache button
-- Locked Chats
-  - View locked chats (UI placeholder)
-- Logout button
+## 7. Look and feel
+| Feature | Status | Where |
+|---|---|---|
+| **Theme system**: 28 tokens from 4 colours, 7 app presets (sweet, light, midnight, cotton-candy, mint-choc, honey-milk, blueberry-night), up to 20 custom themes synced to the account | Working | `src/theme/*`, `components/theme/*` |
+| Per-chat theme: "Just me" or "Both of us" (posts a note in the chat); chat presets love / best_friend / friend | Working | `ChatThemeSheet.tsx`, `theme/useChatTheme.ts`, `theme/sharedChatTheme.ts` |
+| The **Sweet** theme (hand-made, pinned, never auto-changed); floating hearts only on Sweet | Working | `theme/presets.ts`, `FloatingHearts.tsx` |
+| Android status/navigation bar colours follow the theme | **Not applying on the phone yet** (#4) | `lib/native/systemBars.ts` |
+| **Performance levels** full / reduced / minimal, automatic by device and frame rate, manual override and FPS overlay | Working | `contexts/PerformanceContext.tsx`, `hooks/usePerformanceMonitor.ts`, Settings → Performance |
+| Toasts and confirm dialogs (replace `alert`) | Working | `contexts/NotificationContext.tsx`, `ConfirmContext.tsx` |
 
-### 11. Saved Messages (Self Chat)
-- Automatically created on account creation
-- Users can save messages to themselves
-- Private message vault
-- Same chat interface as regular chats
+## 8. Storage ("Candy Jar") and offline
+| Feature | Status | Where |
+|---|---|---|
+| Works offline (cached chats, messages, profile, lock settings, themes) with an "Offline Mode" badge | Working; older parts not fully offline-first (#19); phone badge missing (#16) | `db.ts`, `OfflineBadge.tsx` |
+| **Storage & Media** tab: forecast of when storage fills, clean-up with preview, keepsakes (protected photos), per-chat view, "Sugar Diet" auto-download and retention rules | Working | `components/storage/*`, `lib/storage/*`, `lib/mediaCache.ts` |
+| The local message cache holds readable (plaintext) copies by owner decision | Known (#24) | `db.ts` |
 
-### 12. UI/UX Elements
-- Floating heart background animations
-- sweet color palette (Pink #FF6B9A, Lavender, Blush)
-- Rounded input boxes and buttons
-- Smooth page transitions
-- Loading spinners
-- Empty state messages
-- Gradient buttons
-- Hover effects on interactive elements
-- Mobile-responsive design
-- Gradient backgrounds for profiles
-- Chat theme colors in header
-- Smooth scrolling
+## 9. Apps and distribution
+| Feature | Status | Where |
+|---|---|---|
+| Website / installable PWA | Working | `vite.config.ts`, `public/manifest.json` |
+| **Android app** (Capacitor): fingerprint chip, hardware attestation, root checks, location settings | Working on Android | `android/`, `lib/native/*` |
+| **Website "Get the Android app"** banner (on Android browsers) and card in Settings; APK is served from the public `app-downloads` bucket | Built, **not published yet**; UI not yet seen in a browser | `components/appDownload/*`, `lib/appRelease.ts`, `scripts/publish-apk.mjs`, [docs/app-download/](docs/app-download/) |
+| **Desktop app** (Tauri) | Minimal scaffold only | `src-tauri/` |
+| **iPhone app** | Not built (no `ios/` folder). The download banner/card are Android-only; native bridges are Android-only | |
+| Anonymous visit statistics (random visitor id; linked to a user only when signed in) | Working; privacy questions open (#36) | `contexts/VisitTrackingContext.tsx`, tables `visits`, `visit_events` |
 
-### 13. Security
-- Row Level Security (RLS) on all database tables
-- User data isolation
-- Authentication-required access
-- Privacy setting enforcement
-- Secure password handling
-- Session management
-
-### 14. Database Schema
-- Profiles table with username validation
-- Privacy settings per user
-- Friend relationships (bidirectional)
-- Friend requests with status tracking
-- Chat management (1-to-1 and groups)
-- Chat participants tracking
-- Messages with full metadata
-- Message reactions
-- Typing indicators
-- Locked chats placeholder
-
-### 15. Performance Optimizations
-- Efficient database queries with indexes
-- Real-time subscriptions (not polling)
-- Lazy loading of chat history
-- Optimized re-renders
-- State management with React hooks
-- CSS-in-JS styling with Tailwind
-
-## Not Yet Implemented (Future Enhancements)
-
-- Voice calls
-- Video calls
-- Voice/video notes recording
-- File attachments (documents, images, videos)
-- GIF support with Tenor API
-- Location sharing
-- Group chat creation
-- Group member management
-- Video/audio uploads to cloud storage
-- End-to-end encryption
-- Message pinning
-- Disappearing messages
-- Face/PIN/Pattern lock for chats
-- Multi-device sync
-- Message search across all chats
-- Media gallery/viewer
-- Custom chat wallpapers
-- User blocking with privacy enforcement
-- Notification sounds
-
-## Technical Stack
-
-- **Frontend**: React 18, TypeScript
-- **Styling**: Tailwind CSS
-- **Icons**: Lucide React
-- **Backend**: Supabase (PostgreSQL)
-- **Real-time**: Supabase Realtime (WebSockets)
-- **Build Tool**: Vite
-- **Package Manager**: npm
-
-## Database Tables
-
-1. **profiles** - User profile information
-2. **privacy_settings** - User privacy preferences
-3. **blocked_users** - Blocking relationships
-4. **friend_requests** - Friend request management
-5. **friends** - Established friendships
-6. **chats** - Chat conversations
-7. **chat_participants** - Users in chats
-8. **messages** - Chat messages
-9. **message_reactions** - Emoji reactions
-10. **locked_chats** - Password-protected chats
-11. **typing_indicators** - Real-time typing status
-
-## Environment Variables
-
-```
-VITE_SUPABASE_URL=your_supabase_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-```
-
-## Running the Project
-
-```bash
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
-
-# Build for production
-npm run build
-
-# Preview production build
-npm run preview
-```
-
-## File Structure
-
-```
-src/
-  ├── components/
-  │   ├── ChatList.tsx          # Chat list sidebar
-  │   ├── ChatWindow.tsx        # Main chat interface
-  │   ├── ChatMenu.tsx          # Chat header menu
-  │   ├── CreateChat.tsx        # Start new chat
-  │   ├── Message.tsx           # Individual message
-  │   ├── FriendList.tsx        # Friends management
-  │   ├── ProfileSidebar.tsx    # User profile panel
-  │   ├── FloatingHearts.tsx    # Background animation
-  ├── pages/
-  │   ├── Auth.tsx              # Login/signup page
-  │   ├── Dashboard.tsx         # Main dashboard
-  │   ├── Settings.tsx          # Settings panel
-  ├── contexts/
-  │   ├── AuthContext.tsx       # Authentication state
-  ├── lib/
-  │   ├── supabase.ts          # Supabase client
-  ├── App.tsx
-  ├── main.tsx
-```
-
-## Key Features Highlights
-
-1. **Real-Time Chat**: Instant message delivery with WebSocket subscriptions
-2. **Friend System**: Complete friend management with requests and blocking
-3. **Rich UI**: sweet theme with animations and gradients
-4. **Security**: Full RLS implementation for data privacy
-5. **Settings**: Comprehensive user settings and preferences
-6. **Message Reactions**: Instant emoji reactions with counts
-7. **Status Tracking**: Online/offline and last seen updates
-8. **Typing Indicators**: Real-time typing notifications
-9. **Message Retry**: Automatic retry for failed messages
-10. **Responsive Design**: Works on desktop and tablet
-
-## Browser Support
-
-- Chrome/Edge (latest)
-- Firefox (latest)
-- Safari (latest)
-
-## Notes
-
-- All passwords are securely handled by Supabase Auth
-- Messages are stored in the database (future: client-side encryption)
-- Real-time features require WebSocket support
-- All timestamps are in UTC and converted to local time
-- Profile images use Supabase storage or gradient fallbacks
+## 10. Not built yet (summary)
+Group chats · forwarding · working calls · disappearing messages · encrypted usernames/profiles (Phase 5) · native push (Phase 6) · Privacy tab (Phase 8) · screenshot blocking · iPhone app · own GIF packs · offline copies of videos/voice/documents.

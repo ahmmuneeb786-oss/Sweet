@@ -1,258 +1,109 @@
-# Sweet Messaging App - Setup Guide
+# Sweet - Setup Guide
 
-## Prerequisites
-- Node.js 16+ and npm
-- A Supabase account (free tier available)
-- A modern web browser
+How to run, test and build Sweet. Last verified against the code: **2026-12-13**.
 
-## Step 1: Clone/Setup Project
+Owner-specific details (exact PC paths, Android SDK/Java/Gradle versions, release signing steps, phone install tips) are in [docs/DEV_SETUP.md](docs/DEV_SETUP.md). This guide does not repeat them. Rules for working on the project are in [PROJECT_RULES.md](PROJECT_RULES.md).
 
+> Never put secrets in this repo or share them with an assistant: signing keys, `.env` files, the Supabase service key, `SWEET_ID_PEPPER`, push keys.
+
+---
+
+## 1. Prerequisites
+- **Node.js and npm** (the project has a `package-lock.json`).
+- A **Supabase project** (database, auth, realtime, storage, edge functions).
+- For Android: Android Studio (SDK + bundled Java), Gradle wrapper 9.1 (already in `android/`).
+- For desktop: Rust toolchain (edition 2024, Rust 1.90+) and the Tauri prerequisites.
+- Optional: the Supabase CLI (`npx supabase ...`) for deploying edge functions.
+
+## 2. Install and configure
 ```bash
-cd /tmp/cc-agent/64518192/project
 npm install
 ```
-
-## Step 2: Configure Supabase
-
-1. Go to [Supabase](https://supabase.com) and create a new project
-2. Once created, go to Settings → API Keys
-3. Copy your `Project URL` and `Anon Key`
-
-## Step 3: Set Environment Variables
-
-Create/update `.env` file in the project root:
-
+Create a `.env` file in the project root (it is git-ignored; never commit it) with:
 ```
-VITE_SUPABASE_URL=your_project_url_here
-VITE_SUPABASE_ANON_KEY=your_anon_key_here
+VITE_SUPABASE_URL=<your Supabase project URL>
+VITE_SUPABASE_ANON_KEY=<your Supabase publishable (anon) key>
 ```
+The anon/publishable key is public by design. The app throws at start if either variable is missing. There is no `.env.example` file.
 
-Example:
-```
-VITE_SUPABASE_URL=https://abcdef.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGc...
-```
+## 3. Set up the Supabase backend
+Migrations and edge functions are **not automatic**.
 
-## Step 4: Setup Database
+1. **Database:** open Supabase Dashboard → SQL Editor and paste each file from `supabase/migrations/` **in filename order** (baseline first). Every file is written to be safe to run twice.
+2. **Manual items that are not in SQL** (from the baseline migration header):
+   - a Vault secret named `push_webhook_secret`;
+   - Auth → Hooks: "Before User Created" must call `public.hook_restrict_signup`;
+   - the Supabase **Email auth provider must stay ON** (the `sweet-id` function mints sessions with it, even though users never type an email).
+3. **Edge function secrets** (set in the dashboard or CLI; names only here): `SWEET_ID_PEPPER`, `SWEET_APP_CERT_SHA256` (comma list of allowed app signing-certificate fingerprints), `PUSH_WEBHOOK_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`.
+4. **Deploy the functions:**
+   ```bash
+   npx supabase functions deploy sweet-id --no-verify-jwt
+   npx supabase functions deploy send-sweet-push --no-verify-jwt
+   ```
+5. The baseline migration hard-codes the live project URL inside two SQL functions (`can_read_chat_file`, `notify_push_on_message`). A different Supabase project needs those edited.
+6. `supabase/scripts/wipe_test_data.sql` deletes test data. It is **not** a migration; run it only when the owner asks.
 
-The database migrations have already been created. When you first connect to Supabase, they will automatically create:
-
-- All required tables (profiles, chats, messages, etc.)
-- Row Level Security policies
-- Indexes for performance
-- Triggers for timestamps
-
-## Step 5: Run Development Server
-
+## 4. Run the web app
 ```bash
-npm run dev
+npm run dev            # Vite dev server (the service worker also runs in dev)
+npx vite --port 5173   # the form used in the project docs
+npm run build          # runs check:theme, then builds into dist/
+npm run preview        # serve the production build
 ```
+Sign-up works on the web, but **activation needs an Android phone** (fingerprint + Candy Key). An unactivated account is deleted after 7 days and has tight limits. A computer can log in, but a new device must be approved from an activated phone (Candy Match).
 
-The app will be available at `http://localhost:5173` (or the port shown in terminal)
-
-## Step 6: Create Your Account
-
-1. Click "Sign Up"
-2. Enter email, username, display name, password
-3. Username must contain only: A-Z, a-z, 0-9, -, _
-4. Create account - a "Saved Messages" chat will be auto-created
-5. You're ready to use Sweet!
-
-## Step 7: Add Friends
-
-1. Click "Friends" button in the chat list
-2. Go to "Search" tab
-3. Search for another user by username
-4. Click "+" to send friend request
-5. Once accepted, click the message icon to start chatting
-
-## Test Account Setup
-
-To test with multiple accounts:
-
-1. Open app in regular window → Sign up as User 1
-2. Open app in private/incognito window → Sign up as User 2
-3. Both users can search for each other and start chatting
-
-## Project Structure
-
-```
-project/
-├── src/
-│   ├── components/          # Reusable UI components
-│   ├── pages/              # Full page components
-│   ├── contexts/           # React context (Auth)
-│   ├── lib/                # Utility functions & Supabase client
-│   ├── App.tsx             # Main app component
-│   ├── main.tsx            # Entry point
-│   ├── index.css           # Global styles
-│   └── vite-env.d.ts       # Vite types
-├── supabase/
-│   └── migrations/         # Database migrations
-├── public/                 # Static assets
-├── .env                    # Environment variables
-├── vite.config.ts          # Vite configuration
-├── tsconfig.json           # TypeScript configuration
-└── tailwind.config.js      # Tailwind CSS configuration
-```
-
-## Key Features
-
-### Authentication
-- Email/password signup and login
-- Username validation (A-Z, a-z, 0-9, -, _)
-- Real-time availability checking
-- Password strength indicator
-- Secure session management
-
-### Messaging
-- Real-time message delivery
-- Typing indicators
-- Message reactions (❤️ 👍 😆 😢 🔥)
-- Message deletion
-- Message retry on failure
-- Delivery status tracking
-
-### Friends
-- Add/remove friends
-- Friend request system
-- Search by username
-- Online status tracking
-- Last seen timestamp
-
-### Chat
-- 1-to-1 messaging
-- Online/offline indicators
-- Mute chat feature
-- Search messages
-- Clear chat history
-- Theme selection
-
-### Settings
-- Edit profile & bio
-- Change username
-- Privacy settings
-- Notification controls
-- Theme customization
-- Storage management
-
-## Troubleshooting
-
-### App won't load
-- Check that `.env` file has correct Supabase credentials
-- Ensure Supabase project is active
-- Check browser console for errors (F12)
-
-### Can't send messages
-- Verify both users are friends
-- Check chat is loaded (look for chat header)
-- Ensure you have an active internet connection
-- Check Supabase is responding (visit Supabase dashboard)
-
-### Messages not updating in real-time
-- Refresh the page
-- Check browser console for WebSocket errors
-- Verify Supabase realtime is enabled
-- Try clearing browser cache
-
-### Friend requests not showing
-- Refresh the page
-- Check both usernames are correct
-- Verify users are not blocked
-
-### Database errors
-- Check Supabase project status
-- Verify RLS policies are applied (in Supabase dashboard)
-- Check that migrations ran successfully
-
-## Commands
-
+## 5. Checks and tests
 ```bash
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
-
-# Build for production
-npm run build
-
-# Preview production build locally
-npm run preview
-
-# Type check
-npm run typecheck
-
-# Lint code
-npm run lint
+npm test               # vitest run (crypto, edge function logic, scripts, ~279 tests)
+npm run typecheck      # tsc on tsconfig.app.json and tsconfig.sw.json
+npm run check:theme    # theme files agree with the Sweet preset (also part of build)
 ```
+- Use `npm run typecheck`, **not** `tsc -p .` (that checks nothing). One known error: `FriendList.tsx` `isOnline` (#5).
+- `npm run lint` works (config: `eslint.config.mjs`; it takes up to about 2 minutes) but reports **136 known problems** (87 errors, 49 warnings in 47 files): 68 `no-explicit-any`, 30 `react-hooks/exhaustive-deps`, 15 `react-refresh/only-export-components`, 14 `no-unused-vars`, plus a few others. None blocks the build or the app, and lint is not part of `npm run build`. Do not bulk-fix them; some `exhaustive-deps` warnings are deliberate. Details and plan: [docs/OPEN_PROBLEMS.md](docs/OPEN_PROBLEMS.md) #6.
+- Manual per-feature test lists are in [docs/TESTING.md](docs/TESTING.md).
 
-## Production Deployment
-
-### Build
+## 6. Android app
 ```bash
-npm run build
+npm run app:sync        # build web + npx cap sync android
+npm run app:android     # same, then open Android Studio
 ```
-
-This creates optimized files in the `dist/` folder.
-
-### Deploy to Vercel
+Command-line debug build (details and paths in [docs/DEV_SETUP.md](docs/DEV_SETUP.md)):
 ```bash
-npm install -g vercel
-vercel
+npx vite build && npx cap sync android
+cd android && JAVA_HOME="<Android Studio JBR path>" ./gradlew assembleDebug
 ```
+- Run `gradlew` from **bash**, not PowerShell. Gradle 9.1 is required because the bundled Java is 25.
+- Output: `android/app/build/outputs/apk/debug/app-debug.apk` (release: `.../release/app-release.apk`).
+- Builds are signed with the owner's key if `android/keystore.properties` exists (git-ignored, created by the owner); otherwise with this PC's debug key. A phone that has an app signed with a different key must uninstall it first.
+- App id `com.sweet.app`, minSdk 24, targetSdk 36. There is no iOS project.
 
-### Deploy to Netlify
+## 7. Publishing the Android APK to the website
+Done by the owner only, with the Supabase service key typed into his own shell (never stored):
 ```bash
-npm run build
-# Drag dist/ folder to Netlify
+node scripts/publish-apk.mjs --dry-run   # checks the release APK without uploading
+node scripts/publish-apk.mjs             # uploads the APK and latest.json to the app-downloads bucket
 ```
+Full steps: [docs/app-download/LATER_UPDATES.md](docs/app-download/LATER_UPDATES.md). Not published yet as of 2026-12-13.
 
-### Deploy to Other Platforms
-- Set environment variables for `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`
-- Deploy the `dist/` folder
-- Ensure CORS is configured in Supabase (Settings → CORS)
+## 8. Desktop app
+```bash
+npm run desktop:dev      # tauri dev (starts Vite)
+npm run desktop:build    # tauri build
+```
+It is only a window around the web build (1200x800). There is no content security policy configured yet.
 
-## Environment Variable Reference
+## 9. Offline map data (rarely needed)
+`public/map` already holds the generated data. To rebuild it from Natural Earth GeoJSON: `node scripts/build-map-data.mjs <folder-with-geojson>`. If the data changes, rename the service worker cache `sweet-map-v1` in `src/sw/sw.ts`.
 
-| Variable | Description |
-|----------|-------------|
-| `VITE_SUPABASE_URL` | Your Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Your Supabase anonymous key |
-
-## Security Notes
-
-- Never commit `.env` to version control
-- Keep your Anon Key private (it's only for client use)
-- Use Row Level Security policies (already configured)
-- All passwords are handled by Supabase Auth
-- Messages are stored in the database (future: add encryption)
-
-## Browser Support
-
-- Chrome/Edge: Latest versions
-- Firefox: Latest versions
-- Safari: Latest versions
-- Mobile browsers: Not optimized (yet)
-
-## Next Steps
-
-1. Customize the color scheme in `tailwind.config.js`
-2. Add your own logo/branding
-3. Deploy to production
-4. Share with friends!
-
-## Support
-
-For issues:
-1. Check the browser console (F12)
-2. Review Supabase logs in the dashboard
-3. Check database tables are created in Supabase
-4. Verify RLS policies are enabled
-
-## Additional Resources
-
-- [Supabase Docs](https://supabase.com/docs)
-- [React Docs](https://react.dev)
-- [Tailwind Docs](https://tailwindcss.com)
-- [Vite Docs](https://vitejs.dev)
+## 10. Troubleshooting
+| Problem | Check |
+|---|---|
+| Blank page / "missing env" error | `.env` has both `VITE_` variables; restart the dev server after editing. |
+| Sign-up says it is only possible in the Sweet app | Expected: the server blocks email sign-ups; use the Sweet ID form. |
+| Login hangs or errors | Is `sweet-id` deployed? Are `SWEET_ID_PEPPER` and the email provider set? Check the function logs in Supabase. |
+| Messages do not appear live | Realtime publication includes `messages`; check the browser console for the `global-message-sync` channel. |
+| Notifications do not arrive | Run Settings → Notifications → "Send me a test candy"; it shows which step fails. iPhones need the site installed to the Home Screen. |
+| `npm run build` fails at `check:theme` | A theme token list or the `:root` block in `src/index.css` no longer matches the Sweet preset. Do **not** change Sweet to satisfy it; see [PROJECT_RULES.md](PROJECT_RULES.md). |
+| Android build: "Unsupported class file major version 69" | Gradle older than 9.1 with Java 25. |
+| Phone not found by adb | `adb kill-server`, replug USB. Xiaomi phones show an install prompt that disappears after about 5 seconds. |
+| Locked-out or odd local state | Local data is cleared on sign-out. Site data in the browser holds device keys; clearing it makes that browser a new device. |

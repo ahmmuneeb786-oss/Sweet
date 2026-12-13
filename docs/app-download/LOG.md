@@ -50,3 +50,10 @@ Source of truth for status is [PROGRESS.md](PROGRESS.md); how to publish new ver
 - FOUND: the report said "0 public keys" although the app has one. Reason: your project uses Supabase's new `sb_publishable_...` key format (public by design), not an `eyJ` anon token. Fixed the inspector to count it (+1 test, 18 total in `scripts/`); it already refused `sb_secret_...` keys. Re-run: 1 public key found, still clean.
 - Full test suite: 316 passed before this last small change (279 before this task + 37 new); `npm run typecheck` shows only the old `isOnline` warning in `FriendList.tsx`.
 - WHAT IS NOT VERIFIED: the migration has never run; nothing was uploaded, so the real upload / public download / checksum check / 404 behaviour of the website have not been exercised; the APK was not installed on a phone; the UI has never been looked at in a browser (you can't log in right now); the CDN may cache `latest.json` ~60 s after a new release.
+
+### After the owner pasted the migration (2026-12-12)
+- MOVE: checked the live bucket from outside using only PUBLIC values taken from the website build (project address + `sb_publishable_` key); no secret used.
+  - Bucket exists and is public: `…/object/public/app-downloads/latest.json` answers "Object not found" (a missing bucket answers "Bucket not found", compared side by side).
+  - Public key **cannot upload** a json (403 row-level security), **cannot upload** an apk (403), **cannot delete** (nothing to delete / refused), **cannot list** (empty list).
+  - FOUND: Supabase sends HTTP status **400** with `statusCode 404` in the body for a missing file. The website loader already treats both 400 and 404 as "not published", so the card shows "Not available yet" correctly.
+  - NOT verified: that the server refuses a wrong file type or >100 MB (needs the service key to try); the bucket's `allowed_mime_types` can be checked in Dashboard > Storage > app-downloads > settings.

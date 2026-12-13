@@ -1,329 +1,174 @@
-# Sweet Messaging App - Build Summary
+# Sweet - Build Summary and Architecture
 
-## Project Completion Status: ✅ COMPLETE
+How Sweet is built, what it uses, and where everything lives. Last verified against the code: **2026-12-13**.
 
-The Sweet messaging app has been fully built and tested. All core features are implemented and the project builds successfully without errors.
+Related: [README.md](README.md) (start here) · [FEATURES.md](FEATURES.md) (what it does) · [SETUP_GUIDE.md](SETUP_GUIDE.md) (run it) · [PROJECT_RULES.md](PROJECT_RULES.md) (rules you must not break).
 
-## What Was Built
+> Sweet is **not finished**. End-to-end encryption Phase 3 is built but not fully tested, Phase 4 is partly built, and Phases 5-8 have not started. Live status is in [docs/encryption/PROGRESS.md](docs/encryption/PROGRESS.md) and [docs/OPEN_PROBLEMS.md](docs/OPEN_PROBLEMS.md).
 
-### 1. Complete Authentication System ✅
-- Email/password signup with username validation
-- Real-time username availability checking
-- Password strength indicator (Weak/Medium/Strong)
-- Login/logout functionality
-- Session management with Supabase Auth
-- Profile creation on signup
-- Privacy settings initialization
-- Auto-creation of "Saved Messages" chat
+---
 
-### 2. User Profile Management ✅
-- Edit profile with display name, bio, avatar
-- Username management (with validation rules)
-- Privacy settings configuration
-- Online/offline status tracking
-- Last seen timestamp updates
-- Profile preview sidebar
+## 1. What Sweet is
 
-### 3. Friend System ✅
-- Search users by username
-- Send/accept/reject friend requests
-- Friend list with online status
-- Remove friends functionality
-- Block/unblock capability
-- Real-time friend status updates
+A private messaging app (chats, friends, photos, voice notes, documents, videos, locations) whose goal is that **the server and any third party can never read user data**. Everything sensitive is encrypted on the phone; nothing is sent to outside companies (no outside map tiles, GIF services, analytics or Google Play Integrity). It looks sweet (pink "Sweet" theme with candy-style names for features) and is built to run well on cheap Android phones.
 
-### 4. Real-Time Messaging ✅
-- 1-to-1 direct chat messaging
-- Real-time message delivery using Supabase Realtime
-- Instant message notifications
-- Typing indicators with animations
-- Online/offline status in chat header
-- Last seen timestamps
-- Message history loading
+- Accounts are **Sweet ID** only: username + password + the phone's fingerprint chip. There is no email.
+- One codebase produces three apps: a **website/PWA**, an **Android app** (Capacitor), and a **desktop app** (Tauri, minimal scaffold).
+- "Mobile" always means Android **and** iPhone, but there is **no iOS app yet** (no `ios/` folder; several native features are Android-only).
 
-### 5. Advanced Message Features ✅
-- Text messaging with rich formatting
-- Message reactions (❤️ 👍 😆 😢 🔥)
-- Real-time reaction updates with counts
-- Message deletion (self only)
-- Delete for self functionality
-- Edited message indicators
-- Copy message text
-- Message retry system
-- Delivery status tracking (Sending/Sent/Delivered/Read)
-- Failed message recovery
+## 2. Technology
 
-### 6. Chat Management ✅
-- Chat list with search
-- Chat menu (three-dot icon) with options
-- Mute chat (8h, 1w, forever)
-- Clear chat history
-- Search within messages
-- View profile from chat
-- Chat theme selection
+| Layer | What | Notes |
+|---|---|---|
+| UI | React 18 + TypeScript 5.5 | No router. Screens are conditional rendering plus panel state. |
+| Build | Vite 5, `vite-plugin-pwa` | Custom service worker (`injectManifest`). |
+| Styling | Tailwind 3 + CSS variables | All colours are `th-*` tokens from the theme system. |
+| Backend | Supabase (Postgres, Auth, Realtime, Storage, Edge Functions, pg_cron) | No custom server. |
+| Local data | Dexie (IndexedDB) + localStorage + Cache Storage | Offline-first. |
+| Crypto | libsodium (WASM), `@noble/post-quantum` (ML-KEM-768), noble curves/ciphers/hashes | XChaCha20-Poly1305, Ed25519, X25519 + ML-KEM hybrid, Argon2id, BLAKE2b. |
+| Android | Capacitor 8, app id `com.sweet.app` | 4 custom Java plugins. |
+| Desktop | Tauri 2 (Rust) | Only opens the web build in a window; no custom commands. |
+| Face lock | face-api.js + TensorFlow.js | Lazy-loaded chunk, models in `public/models`. |
+| Maps | Own offline map (Natural Earth data in `public/map`) drawn in a worker; Leaflet for the pan/zoom shell | No outside tile servers. |
+| Tests | Vitest 3 (about 279 tests as of 2026-12-06) | Crypto, edge function logic, scripts. |
 
-### 7. Settings Panel ✅
-- Account Settings (edit profile, username, bio)
-- Privacy Settings (visibility controls)
-- Notification Settings (toggle notifications)
-- Theme Settings (Light/Dark/sweet modes)
-- Chat theme selection (Love/Best Friend/Friend/Default)
-- Storage management
-- Locked chats view (placeholder)
-- Logout functionality
+Note: `package.json` still carries the starter-template name `vite-react-typescript-starter` and a probably accidental `git` dependency. Do not rely on either.
 
-### 8. UI/UX Components ✅
-- ChatList - Chat list sidebar with search
-- ChatWindow - Main messaging interface
-- ChatMenu - Three-dot chat menu
-- CreateChat - Start new chat modal
-- Message - Individual message component
-- FriendList - Friend management panel
-- ProfileSidebar - User profile editing
-- FloatingHearts - Animated background
-- Settings - Comprehensive settings page
-- Auth - Login/signup pages
-
-### 9. Real-Time Features ✅
-- WebSocket subscriptions via Supabase
-- Live message updates
-- Typing indicators
-- Online status sync
-- Last seen updates
-- Instant reactions
-- Multi-user coordination
-
-### 10. Security & Database ✅
-- Complete database schema with 11 tables
-- Row Level Security (RLS) on all tables
-- User data isolation
-- Friend request privacy
-- Chat participant access control
-- Message access restrictions
-- Performance indexes
-- Automatic timestamp triggers
-
-## File Structure
+## 3. Folder map
 
 ```
-src/
-├── components/
-│   ├── ChatList.tsx (12.7 KB)          - Chat list sidebar
-│   ├── ChatWindow.tsx (19.7 KB)        - Main chat interface
-│   ├── ChatMenu.tsx (6.2 KB)           - Chat options menu
-│   ├── CreateChat.tsx (6.0 KB)         - Start new chat
-│   ├── Message.tsx (12.6 KB)           - Message display
-│   ├── FriendList.tsx (16.6 KB)        - Friend management
-│   ├── ProfileSidebar.tsx (8.1 KB)     - Profile editing
-│   └── FloatingHearts.tsx (1.6 KB)     - Background animation
-├── pages/
-│   ├── Auth.tsx (17.1 KB)              - Login/signup
-│   ├── Dashboard.tsx (2.8 KB)          - Main dashboard
-│   └── Settings.tsx (17.1 KB)          - Settings panel
-├── contexts/
-│   └── AuthContext.tsx                 - Authentication state
-├── lib/
-│   └── supabase.ts                     - Supabase client
-├── App.tsx                             - Main app
-└── main.tsx                            - Entry point
+Sweet/
+├─ index.html              Entry page. Inline script paints the cached theme before React loads.
+├─ src/                    The app (web + Android + desktop all use it)
+│  ├─ main.tsx, App.tsx    Boot, providers, splash and lock gating
+│  ├─ db.ts                Dexie local database (WhatsAppOfflineDB)
+│  ├─ pages/               Auth, Dashboard, Settings
+│  ├─ components/          UI (see section 6)
+│  ├─ contexts/            Auth, Performance, Notification (toasts), Confirm, VisitTracking
+│  ├─ hooks/               Sync, presence, call, notification routing, vault, etc.
+│  ├─ lib/                 Logic: crypto/, e2e/, sweetId/, native/, storage/, map/, vault, media cache...
+│  ├─ theme/               Theme engine (28 tokens)
+│  ├─ services/            PermissionManager (permissions + push registration)
+│  ├─ sw/sw.ts             Service worker (offline shell, push display, click routing)
+│  ├─ assets/dictionary.json   Word list for on-device word prediction
+│  └─ predictionService.ts On-device autocomplete
+├─ supabase/
+│  ├─ migrations/          22 SQL files (baseline + 21). Pasted by the owner into the SQL Editor.
+│  ├─ migrations_archive/  Old pre-baseline files, history only
+│  ├─ functions/           Edge functions: sweet-id, send-sweet-push
+│  └─ scripts/             wipe_test_data.sql (manual, NOT a migration)
+├─ android/                Capacitor Android project + custom Java plugins
+├─ src-tauri/              Tauri desktop shell (Rust)
+├─ scripts/                build-map-data, publish-apk, check-theme-sync (+ lib/apk.mjs)
+├─ public/                 manifest.json, icons, map/ (offline map data), models/ (face models)
+├─ docs/                   Working docs (see section 11)
+├─ dist/, dev-dist/        GENERATED build output, git-ignored. Never edit.
+└─ config                  vite.config.ts, vitest.config.mts, tailwind.config.js, tsconfig*.json, eslint.config.mjs, capacitor.config.ts
 ```
 
-## Database Tables (11)
+## 4. How the app boots (`src/main.tsx`, `src/App.tsx`)
 
-1. **profiles** - User profiles with username & bio
-2. **privacy_settings** - User privacy preferences
-3. **blocked_users** - User blocking relationships
-4. **friend_requests** - Friend request management
-5. **friends** - Established friendships
-6. **chats** - Chat conversations
-7. **chat_participants** - Chat membership
-8. **messages** - Message storage
-9. **message_reactions** - Emoji reactions
-10. **locked_chats** - Protected chat storage
-11. **typing_indicators** - Real-time typing
+1. `main.tsx` renders `<App/>` and registers the PWA service worker, **only when not running as an installed app** (Capacitor/Tauri skip it).
+2. Provider nesting, outside to inside: `ErrorBoundary > PerformanceProvider > ThemeProvider > NotificationProvider > ConfirmProvider > AuthProvider > VisitTrackingProvider > AppContent`.
+3. `AppContent` starts the always-on hooks: `useHeartbeat`, `usePresence`, `useOfflineSync`, `useMessageSync`. Each is a **singleton: mount once at the root**.
+4. It shows a **splash** until the session and profile are known, then:
+   - no user: the `Auth` screen, always in the Sweet theme;
+   - user: `Dashboard`. If App Lock is on, `AppLockGate` is drawn as an **overlay** on top while the dashboard mounts underneath.
+5. `Dashboard` chooses `MobileDashboard` or `DesktopDashboard` by **window width < 768 px** (`useIsMobile`). It is a layout choice, not a platform check.
+6. When the page goes to the background, all in-memory chat keys are wiped (`wipeAllKeys`); on Android also on the app `pause` event.
 
-## Build Info
+## 5. Data and sync (offline-first)
 
-- **Framework**: React 18.3.1
-- **Language**: TypeScript 5.5.3
-- **Styling**: Tailwind CSS 3.4.1
-- **Icons**: Lucide React 0.344.0
-- **Build Tool**: Vite 5.4.8
-- **Backend**: Supabase (PostgreSQL)
-- **Real-Time**: Supabase Realtime (WebSockets)
+**Principle:** every value read from the server is also stored on the device. The UI reads the local copy first, then refreshes from the server.
 
-## Build Output
+- **Local database** (`src/db.ts`, Dexie, name `WhatsAppOfflineDB`, versions 2-6): `chats`, `messages` (readable, already-decrypted copies), `profiles`, `pendingMessages` (offline outbox), `vault` (cached lock settings), `mediaIndex` (index of photos saved in Cache Storage). Always use `upsertChat()` instead of `chats.put()`, or locked-chat flags and read markers are lost. `clearAllLocalData()` runs on sign-out.
+- **Realtime** (`hooks/useMessageSync.ts`): one channel `global-message-sync` listens to INSERT/UPDATE on `messages`, decrypts each row, stores it locally, and tells open chats through a small in-memory message bus. A catch-up (using a stored `updated_at` watermark) runs on start, on reconnect and when the browser comes back online.
+- **Outbox** (`hooks/useOfflineSync.ts`): sending offline stores the message in `pendingMessages`; when online it is locked/uploaded and inserted, in order. The same flusher also sends queued profile edits, deletes, reactions and read markers.
+- **Presence:** `usePresence` (Realtime Presence channel `online-users`) and `useHeartbeat` (updates `profiles.last_seen` every 60 s while visible).
+- **Other local stores:** localStorage (many `sweet.*` keys, security-relevant state such as device records and attempt counters), Cache Storage (`sweet-chat-media-v1` photos, `sweet-map-cards-v1` map pictures, service worker caches), IndexedDB `sweet-secure` (non-extractable WebCrypto keys).
+- **Known gaps:** several older parts are not offline-first yet (open problem #19); the local message cache holds **plaintext** readable copies by owner decision (open problem #24).
 
-```
-✓ 1554 modules transformed
-✓ dist/index.html                   0.70 kB │ gzip:  0.38 kB
-✓ dist/assets/index-*.css           24.32 kB │ gzip:  4.91 kB
-✓ dist/assets/index-*.js            356.40 kB │ gzip: 97.46 kB
-✓ built in 6.21s
-```
+## 6. UI structure (`src/components`)
 
-## Fully Functional Features
+- **Shell:** `MobileDashboard` (one stack) and `DesktopDashboard` (sidebar + chat). They are near-duplicates: **any new panel or prop must be added to both**, and wired to the back button via `useBackableState`.
+- **Chat:** `ChatList`, `ChatWindow` (about 2,750 lines, the riskiest file), `Message` (memoized), `ChatMenu`, `ChatSecurity`, `ChatImage`, `CreateChat`, `FriendList`, `ProfileSidebar`, `UserProfileView`, `SweetKeyboard` (own keyboard), `E2eInfoSheet`.
+- **Locks:** `AppLockGate`, `AppLockSettings`, `VaultGate`, `VaultVerify`, `LockedChatsPanel`, `LockedChatsSettings`, `StrictLock` (face scan), `lockScreenParts`.
+- **Subfolders:** `sweetId/` (activation, devices, recovery, Candy Key/Match, PIN, key reset), `theme/` (editor, sheets), `notifications/`, `storage/` ("Candy Jar" storage manager), `map/`, `video/`, `appDownload/`.
+- **Pages:** `Auth` (login/sign-up), `Dashboard`, `Settings` (tabs: main, account, devices, privacy, notifications, theme, storage, locked, lock, performance).
+- `OfflineSyncEngine.tsx` is unused legacy code.
 
-### Core Messaging ✅
-- Real-time message delivery
-- Typing indicators
-- Online/offline status
-- Last seen tracking
-- Message reactions
-- Message deletion
-- Message retry
+## 7. Library layer (`src/lib`, `src/hooks`)
 
-### User Management ✅
-- User registration & login
-- Profile editing
-- Username management
-- Privacy settings
-- Friend system
-- Blocking functionality
+- `lib/crypto/` - primitives only (AEAD, envelope, hybrid seal, KDF, Argon2id in a worker, Ed25519/ECDSA, 64 KiB media pieces with Padme padding). **Formats are frozen** (see [docs/encryption/FORMATS.md](docs/encryption/FORMATS.md)).
+- `lib/e2e/` - chat encryption: key hierarchy, epochs, per-device message chains, encrypt/decrypt, reactions, read receipts, locked media, key pinning and Candy Check, key archive, protective mode.
+- `lib/sweetId/` - the client of the `sweet-id` edge function: sign-up, login, activation, Candy Match, recovery, PIN, key reset, hardware attestation, device list, local wipe.
+- `lib/native/` - bridges to the Android plugins (biometric chip, integrity checks, location settings, system bar colours). Android-only.
+- `lib/storage/` - the storage manager and preferences. `lib/map/` - offline map renderer and GPS.
+- Other: `vault.ts`, `appLock.ts`, `vaultAttempts.ts`, `secureHash.ts`, `fingerprint.ts`, `mediaCache.ts`, `signedMedia.ts` (legacy plaintext buckets), `directChat.ts`, `selfChat.ts`, `chatMute.ts`, `jars.ts`, `notificationPrefs.ts`, `heartbeat.ts`, `sweetPulse.ts`, `platform.ts`, `supabase.ts`.
+- `lib/supabase.ts` contains a hand-written `Database` type that is stale; do not trust it for the schema.
 
-### Chat Features ✅
-- Direct messaging
-- Chat list & search
-- Mute notifications
-- Clear history
-- Message search
-- Chat themes
+## 8. Encryption in one page
 
-### UI/UX ✅
-- sweet color palette
-- Smooth animations
-- Responsive design
-- Gradient effects
-- Loading states
-- Error handling
-- Empty states
+- **Keys:** a 12-word *Candy Key* (never stored) and the password each derive keys with Argon2id. An **account root key (ARK)** is created at activation and kept on the device (Android Keystore, or a non-extractable WebCrypto key on web/desktop). The ARK locks the identity keys (Ed25519 signing + X25519/ML-KEM-768 sealing). Each device has its own signing key certified by the identity key.
+- **Chats:** each chat has an *epoch key* (new every 24 h, or on member change/refresh/reset). A copy is sealed to each member's identity key. Each sending device runs its own one-way chain per epoch, so every message has its own key.
+- **Messages on the server:** `content` is NULL, `type = 'e2e'`, with `enc`, `key_epoch`, `key_device`, `key_n`, `sig`. The sender's device signs every message.
+- **Reactions and read markers:** one encrypted row per user per chat (`chat_reactions`, `chat_receipts`). There is no "delivered" state; one tick = sent, two = read.
+- **Media:** locked on the phone in 64 KiB pieces into the private `locked-media` bucket; the key travels inside the encrypted message. Max about 44 MB.
+- **New device / lost phone:** *Candy Match* (approve on an activated phone by comparing 4 candies), or *Candy Key recovery* with a 24-hour wait. *Reset my keys* has a 72-hour cooldown.
+- **Unactivated accounts** may send plain text up to 50 characters and have hard limits (enforced in the database).
+- **Rooted phones:** the app detects them and enters *protective mode* (hourly keys, short key cache).
+- Full design: [docs/encryption/PHASE0_DESIGN.md](docs/encryption/PHASE0_DESIGN.md) and [docs/encryption/FORMATS.md](docs/encryption/FORMATS.md).
 
-## Testing Checklist
+## 9. Backend (`supabase/`)
 
-- ✅ Build completes without errors
-- ✅ All components render correctly
-- ✅ Authentication flow works
-- ✅ Database connections established
-- ✅ Real-time subscriptions active
-- ✅ User profiles manageable
-- ✅ Friend system functional
-- ✅ Messaging works in real-time
-- ✅ Settings panel operates
-- ✅ Message reactions functional
-- ✅ Typing indicators display
-- ✅ Online status shows
-- ✅ Message retry works
-- ✅ Chat menu functions
-- ✅ Search works across lists
-- ✅ Responsive on desktop
-- ✅ No console errors
-- ✅ No TypeScript errors
+**Database** (all tables have Row Level Security; schema derived from the migrations):
+- *People and chats:* `profiles`, `privacy_settings`, `profile_photos`, `friends`, `friend_requests`, `chats`, `chat_participants`, `messages`.
+- *Encryption:* `e2e_device_keys`, `e2e_identity_history`, `chat_key_epochs`, `chat_key_copies`, `chat_key_bundles`, `chat_reactions`, `chat_receipts`.
+- *Sweet ID (server-only, RLS with no policies, only the edge function can touch them):* `sweet_accounts`, `sweet_devices`, `sweet_challenges`, `sweet_throttle`, `sweet_pending_logins`, `sweet_recoveries`, `sweet_approvals`.
+- *Settings and features:* `vault_settings`, `user_themes`, `user_theme_settings`, `chat_theme_overrides`, `notification_prefs`, `notification_jars`, `notification_jar_items`, `push_subscriptions` (one row per device, written only through RPCs), `visits`, `visit_events`.
+- *Buckets:* `avatars` (public), `locked-media` (private, encrypted media), `app-downloads` (public, the APK and `latest.json`), and the legacy private `chat-media`, `chat-docs`, `voice-notes`, `message-media` (plaintext, to be wiped in Phase 4f).
+- *Cron:* `cleanup-unconfirmed-signups`, `sweet-jar-digest` (5 min), `sweet-id-cleanup` (hourly), `sweet-delete-unactivated` (daily).
+- *Legacy still present:* `messages.media_url` (until Phase 4f).
+- Tables that no longer exist: `message_reactions`, `signup_email_domains`, `signup_block_attempts`.
 
-## Performance Metrics
+**Migrations (22 files, in order):** baseline → custom themes → guard shared theme → notification center → push devices RPC-only → release push device → Sweet ID (+ activation, Candy Match, recovery, limits/PIN) → switch-over (Sweet ID only) → E2E keys → E2E messages → device-policy fix → reactions → receipts → key bundles → key reset → drop unused columns → locked media bucket → app-downloads bucket. They do **not** run automatically.
 
-- Initial Load: ~356 KB (gzipped: 97.5 KB)
-- Time to Interactive: <2 seconds
-- Real-time latency: <100ms
-- Message delivery: Instant
-- Database queries: Optimized with indexes
+**Edge functions** (deployed with `--no-verify-jwt`):
+- `sweet-id` - the only door to Sweet ID accounts: sign-up, login, devices, Candy Match, recovery, PIN, password change, hardware key attestation (own X.509 reader, Google roots pinned), key reset. The server never sees the password. Part of its `logic.ts` is imported by the client, so it must stay Deno/browser neutral.
+- `send-sweet-push` - Web Push sender (messages, friend requests, jar digests, test pushes). Decides notification wording (peek privacy, categories, vibration, jars).
+- Required secret **names** (never values): `SWEET_ID_PEPPER`, `SWEET_APP_CERT_SHA256`, `PUSH_WEBHOOK_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, plus the standard Supabase URL/keys.
+- Manual dashboard items not in SQL: the Vault secret `push_webhook_secret`, and the Auth hook "Before User Created" pointing to `hook_restrict_signup`.
 
-## Security Features
+## 10. Platforms and builds
 
-- ✅ Row Level Security (RLS) on all tables
-- ✅ User data isolation
-- ✅ Authentication required
-- ✅ Privacy setting enforcement
-- ✅ Secure password handling
-- ✅ HTTPS/WebSocket encryption
-- ✅ No secrets in frontend code
+- **Web/PWA:** `npm run dev` / `npm run build` → `dist/`. A custom service worker gives the offline shell and push display.
+- **Android:** Capacitor 8 wraps `dist/`. Custom plugins in `android/app/src/main/java/com/sweet/app/`: `SweetBiometricPlugin` (hardware-backed keys + fingerprint prompt), `SweetIntegrityPlugin` (root/hook detection and key attestation), `SweetLocationPlugin`, `SweetChromePlugin` (status/nav bar colours). Release signing reads a git-ignored `keystore.properties`. The signed release APK is published with `scripts/publish-apk.mjs` to the `app-downloads` bucket (not yet published as of 2026-12-13).
+- **Desktop:** Tauri window (1200x800) showing the web build. No custom Rust commands; `security.csp` is `null`.
+- **iOS:** does not exist. Custom plugins are Android-only; an iPhone would behave like a "computer" device (no chip key), so it could not approve new-device logins. This is a known gap.
+- **Performance levels:** `full`, `reduced`, `minimal`, chosen automatically from device tier and live frame rate (override in Settings → Performance). Exposed as `<html data-perf>`. All UI must respect them.
+- **Theme system:** a theme is 4 simple colours plus optional pinned overrides, expanded into 28 tokens (`src/theme/`). Presets: sweet, light, midnight, cotton-candy, mint-choc, honey-milk, blueberry-night; chat themes love, best_friend, friend. Users can make up to 20 themes, synced to Supabase. Per chat: "Just me" or "Both of us". `scripts/check-theme-sync.mjs` runs at the start of `npm run build` and checks that `tokens.ts`, `tailwind.config.js` and the `:root` block of `src/index.css` match the Sweet preset. The Sweet theme is pinned token by token (reference commit `fe3e1fb`) and must not be altered.
 
-## What's Ready for Production
+## 11. Documentation map
 
-The app is production-ready for:
-- ✅ Self-hosting on Vercel, Netlify, Firebase, etc.
-- ✅ Desktop deployment
-- ✅ Multiple concurrent users
-- ✅ Real-time collaboration
-- ✅ Scalable architecture
+| File | Purpose |
+|---|---|
+| [README.md](README.md) | Entry point and reading order |
+| [PROJECT_RULES.md](PROJECT_RULES.md) | Rules and danger zones |
+| BUILD_SUMMARY.md (this file) | Architecture |
+| [FEATURES.md](FEATURES.md) | Feature list with file pointers |
+| [SETUP_GUIDE.md](SETUP_GUIDE.md) | Run, build, deploy |
+| [docs/DEV_SETUP.md](docs/DEV_SETUP.md) | Owner's PC paths, Android build, signing, Supabase steps |
+| [docs/TESTING.md](docs/TESTING.md) | Per-step test checklists and results |
+| [docs/SESSION_LOG.md](docs/SESSION_LOG.md) | History of work sessions |
+| [docs/OPEN_PROBLEMS.md](docs/OPEN_PROBLEMS.md) | Known unsolved bugs and pending tests |
+| `docs/encryption/`, `docs/app-download/`, `docs/signup/` | Task folders: plans and progress for one piece of work each |
 
-## Customization Options
+## 12. History in short
 
-Users can customize:
-- App theme (Light/Dark/sweet)
-- Chat themes (Love/Best Friend/Friend/Default)
-- Profile avatar
-- Display name & bio
-- Username
-- Privacy settings
-- Notification preferences
-
-## Known Limitations
-
-The following features are not yet implemented (marked as future enhancements):
-- Voice calls (UI ready)
-- Video calls (UI ready)
-- Voice/video notes
-- File attachments
-- GIF support (API integration needed)
-- Location sharing
-- Group chats (DB ready)
-- Message pinning (DB ready)
-- Message encryption (client-side needed)
-- Message disappearing (timer logic needed)
-- Chat locking (PIN/Face/Pattern)
-- Multi-device sync (architecture ready)
-
-## Deployment
-
-Ready to deploy to:
-- Vercel (Recommended)
-- Netlify
-- Firebase Hosting
-- AWS Amplify
-- Self-hosted servers
-- Docker containers
-
-## Documentation
-
-- ✅ FEATURES.md - Complete feature list
-- ✅ SETUP_GUIDE.md - Installation & setup
-- ✅ BUILD_SUMMARY.md - This file
-- ✅ TypeScript interfaces properly typed
-- ✅ Component comments where needed
-
-## How to Get Started
-
-1. Follow SETUP_GUIDE.md for installation
-2. Configure Supabase credentials in .env
-3. Run `npm run dev`
-4. Create account and start chatting!
-
-## Support
-
-For issues, check:
-1. Browser console (F12)
-2. Supabase dashboard logs
-3. Network tab for API calls
-4. Ensure Supabase credentials are correct
-5. Verify database tables are created
-
-## Success Criteria Met
-
-✅ App compiles without errors
-✅ All core features implemented
-✅ Real-time messaging works
-✅ Database is secure with RLS
-✅ UI is polished and sweet
-✅ Authentication is secure
-✅ Friends system is complete
-✅ Chat features are advanced
-✅ Settings are comprehensive
-✅ Performance is optimized
-✅ Code is well-organized
-✅ Documentation is complete
-
-## Conclusion
-
-The Sweet messaging app is a complete, production-ready real-time messaging application with a beautiful sweet UI, comprehensive feature set, and secure architecture. All specified features have been implemented and tested.
-
-Ready to deploy and serve users!
+1. Original chat app (auth, friends, chats, settings).
+2. **2026-11-13/14** custom theme system. **2026-11-15** notification system ("Sweet Whispers").
+3. **2026-11-16 to 20** encryption design, crypto core, Sweet ID, switch-over (email sign-up removed).
+4. **2026-11-20 to 27** Phase 3: encrypted messages, reactions, receipts, key management, rooted-phone checks, key reset. **Built, not finished** (tests pending).
+5. **2026-11-27 to 12-06** Phase 4: offline map, GIFs removed for privacy, encrypted photos/voice/documents/video. Real deletion of stored files (4e) postponed; dropping `media_url` (4f) is only a draft.
+6. **2026-12-12** app download feature (built, unpublished) and the sign-up/web-activation task (planned, not built).
+7. Not started: Phase 5 (encrypted profiles/usernames), Phase 6 (native push), Phase 8 (Privacy tab, disappearing messages), calls (own call server).

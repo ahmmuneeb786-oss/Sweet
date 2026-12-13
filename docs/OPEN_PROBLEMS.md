@@ -58,8 +58,17 @@ and an activated friend (A). Tick each line when done.
 
 ### 5. Typecheck error (old): `src/components/FriendList.tsx` `isOnline` is never read
 
-### 6. `npm run lint` fails
-- `package.json` has `"type": "commonjs"`, so `eslint.config.js` (ESM) can't load.
+### 6. `npm run lint` reports 136 problems (config fixed 2026-12-13; the code cleanup is not done)
+- **Config fixed:** `eslint.config.js` was ESM inside a `"type": "commonjs"` package, so ESLint crashed on start and had never checked the code. The owner renamed it to `eslint.config.mjs`; lint now runs.
+- **Result of the first run (2026-12-13): 136 problems = 87 errors + 49 warnings, in 47 files.** None of them stops the app from building or running.
+  - `@typescript-eslint/no-explicit-any`: 68 (error). Needs real typing, file by file. Example: `src/theme/store.ts`.
+  - `react-hooks/exhaustive-deps`: 30 (warning). **Do NOT "fix" these in bulk.** Several are deliberate (for example the splash/lock effect in `src/App.tsx` must depend only on `[user?.id, loading]`); adding the missing dependencies can bring back screen-flash and re-run bugs. Judge each one.
+  - `react-refresh/only-export-components`: 15 (warning). Only affects hot reload while developing.
+  - `@typescript-eslint/no-unused-vars`: 14 (error). Safe to remove (for example `PermissionManager.ts`, `sweet-id/index.ts` `_body`).
+  - `prefer-const`: 4, `no-control-regex`: 1, and 4 with no rule id (not examined).
+  - Only 3 errors + 4 warnings can be auto-fixed with `--fix`.
+- **Plan:** not urgent. Clean the safe ones (unused vars, `prefer-const`) when touching those files; type the `any`s as each file is edited; leave `exhaustive-deps` alone unless a real bug is found. Optionally lower some rules to `warn`/`off` in `eslint.config.mjs`.
+- **For anyone editing code:** do not add new lint errors in files you touch, and do not mass-edit to clear old ones.
 
 ### 9. ~~The app doesn't open when the internet is off~~ FIXED 2026-11-21 (owner tested: it opens offline)
 - Cause: the start screen waited for the profile, and `AuthContext.loadProfile` had no offline fallback. Now it uses the
