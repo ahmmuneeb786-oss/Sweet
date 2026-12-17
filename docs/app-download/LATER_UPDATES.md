@@ -8,7 +8,7 @@ the `.apk` named in it. **To release a new version you only upload two files; th
    Check: Storage shows a bucket `app-downloads` marked Public.
 2. **Deploy the website** with the new button (the normal website deploy). Until the first release is published the button
    says "Not available yet".
-3. **Service key:** Supabase > Project Settings > API > `service_role`. It is a master key: never put it in a file in the
+3. **Service key:** Supabase > Project Settings > API Keys > the **secret key** (`sb_secret_...`; this project's legacy `service_role` key is disabled and gives "Legacy API keys are disabled"). It is a master key: never put it in a file in the
    project, never paste it into the assistant, never commit it. It is only typed into your own terminal (below).
 
 ## Every release (first one and every update), the exact steps

@@ -120,6 +120,48 @@ describe('the login decision (both proofs)', () => {
   });
 });
 
+describe('when a login needs the fingerprint (phoneRequiredForLogin)', () => {
+  const now = new Date('2026-11-17T12:00:00Z');
+  const login = (x: Parameters<typeof L.phoneRequiredForLogin>[0], signatureOk: boolean) =>
+    L.decideLogin({
+      accountExists: true, lockedUntil: null, now, passwordOk: true, signatureOk,
+      hasActivePhone: L.phoneRequiredForLogin(x),
+    });
+  it('an unactivated account is password-only, with or without a leftover phone (#52)', () => {
+    expect(login({ activated: false, mode: null, hasPhone: false }, false)).toBe('ok');
+    expect(login({ activated: false, mode: null, hasPhone: true }, false)).toBe('ok');
+    expect(login({ activated: false, mode: 'biometric', hasPhone: true }, false)).toBe('ok');
+  });
+  it('an activated account with a phone needs the fingerprint', () => {
+    expect(login({ activated: true, mode: 'biometric', hasPhone: true }, false)).toBe('needs_device');
+    expect(login({ activated: true, mode: 'biometric', hasPhone: true }, true)).toBe('ok');
+    expect(login({ activated: true, mode: 'screen_lock', hasPhone: true }, false)).toBe('needs_device');
+  });
+  it('an activated account never falls back to password-only when its phone is gone', () => {
+    expect(login({ activated: true, mode: 'biometric', hasPhone: false }, false)).toBe('needs_device');
+    expect(login({ activated: true, mode: 'screen_lock', hasPhone: false }, false)).toBe('needs_device');
+  });
+  it('an activated Candy Key account with no phone is not asked for a fingerprint', () => {
+    expect(login({ activated: true, mode: 'candy_key', hasPhone: false }, false)).toBe('ok');
+  });
+  it('an activated Candy Key account that does have a phone still needs it', () => {
+    expect(login({ activated: true, mode: 'candy_key', hasPhone: true }, false)).toBe('needs_device');
+  });
+});
+
+describe('session platform (unactivated: 1 web + 1 app)', () => {
+  it('only "app" counts as the app; anything else is web', () => {
+    expect(L.sessionPlatform('app')).toBe('app');
+    expect(L.sessionPlatform('web')).toBe('web');
+    for (const odd of [undefined, null, '', 'APP', 'ios', 'android', 5, {}, ['app']]) expect(L.sessionPlatform(odd)).toBe('web');
+  });
+  it('reads the session id of a real-shaped access token', () => {
+    const payload = Buffer.from(JSON.stringify({ sub: 'u', session_id: '3f2b8c1e-5a77-4c0e-9d11-0a1b2c3d4e5f', exp: 1 })).toString('base64url');
+    expect(L.sessionIdFromJwt(`aaa.${payload}.sig`)).toBe('3f2b8c1e-5a77-4c0e-9d11-0a1b2c3d4e5f');
+    expect(L.sessionIdFromJwt('not-a-token')).toBeNull();
+  });
+});
+
 describe('Candy Match', () => {
   const rnd = (n: number) => new Uint8Array(randomBytes(n));
 

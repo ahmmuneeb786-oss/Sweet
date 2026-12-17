@@ -17,6 +17,8 @@ import { createAccountKeys, saveArkOnDevice, verifyArk } from '../../lib/sweetId
 import { wipe } from '../../lib/crypto';
 import { CandyKeySteps } from './CandyKeySteps';
 import { usePhoneTrust } from './PhoneTrust';
+import { FinishInApp } from './FinishInApp';
+import { ACTIVATION_DAYS } from '../../../supabase/functions/sweet-id/logic';
 
 type Mode = 'biometric' | 'candy_key' | 'screen_lock';
 type Step = 'intro' | 'phone' | 'phone-help' | 'words' | 'saving' | 'done';
@@ -148,20 +150,20 @@ export function ActivationFlow({ userId, username, daysLeft, onDone, onClose }: 
             </div>
           )}
 
-          {step === 'intro' && (
+          {step === 'intro' && !biometricSupported() && (
+            <FinishInApp daysLeft={daysLeft} onNotNow={onClose} secondaryClass={secondary} />
+          )}
+
+          {step === 'intro' && biometricSupported() && (
             <>
               <Header icon={<ShieldCheck className="w-8 h-8 text-th-primary" />} title="Activate your account" />
               <p className="text-sm text-th-ink-soft text-center">
                 Two quick steps make this account truly yours: your <b>fingerprint</b> on this phone, and a <b>Candy Key</b>, 12 secret words that can rescue your account if you ever lose your phone.
               </p>
               {daysLeft != null && (
-                <p className="text-xs text-center text-th-ink-faint">Accounts that aren’t activated within 7 days are deleted. {daysLeft} day{daysLeft === 1 ? '' : 's'} left.</p>
+                <p className="text-xs text-center text-th-ink-faint">Accounts that aren’t activated within {ACTIVATION_DAYS} days are deleted. {daysLeft} day{daysLeft === 1 ? '' : 's'} left.</p>
               )}
-              {biometricSupported() ? (
-                <button className={primary} disabled={busy} onClick={checkPhone}>Let’s go 🍬</button>
-              ) : (
-                <p className="text-sm text-center font-medium">Open Sweet on your <b>phone</b> to activate. Computers get linked from your phone.</p>
-              )}
+              <button className={primary} disabled={busy} onClick={checkPhone}>Let’s go 🍬</button>
             </>
           )}
 

@@ -3,7 +3,9 @@
 // It also notices when this account no longer exists on the server (deleted,
 // or the test-data wipe at switch-over) and signs this device out cleanly.
 import { useEffect, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { Check, Clock, ImageOff, MessageSquare, MonitorSmartphone, ShieldAlert, Users } from 'lucide-react';
+import { ACTIVATION_DAYS, MAX_COMPUTERS, MAX_PHONES } from '../../../supabase/functions/sweet-id/logic';
+import { biometricSupported } from '../../lib/native/biometric';
 import { supabase } from '../../lib/supabase';
 import { getStatus, SweetIdError, type SweetStatus } from '../../lib/sweetId/client';
 import { ActivationFlow } from './ActivationFlow';
@@ -14,7 +16,7 @@ import { wipeThisDevice } from '../../lib/sweetId/localWipe';
 import { relockMyOldMessages } from '../../lib/e2e/relockOld';
 import { packOldKeys } from '../../lib/e2e/keyArchive';
 import { usePerformance } from '../../contexts/PerformanceContext';
-import { resetE2eCaches } from '../../lib/e2e/messages';
+import { resetE2eCaches, UNACTIVATED_MAX_CHARS } from '../../lib/e2e/messages';
 import { finishInterruptedReset } from '../../lib/sweetId/keyReset';
 
 /** True only when the auth server itself says this session's account is gone
@@ -103,26 +105,70 @@ export function ActivationReminder({ userId, username }: { userId: string; usern
   }
 
   const days = status.daysLeft ?? 0;
+  const urgent = days <= 2;
+  // What an unactivated account can't do. Numbers come from the real rules
+  // (logic.ts / messages.ts), never typed twice.
+  const limits: { icon: React.ReactNode; title: string; text: string }[] = [
+    { icon: <Users className="w-4 h-4" />, title: 'Friends', text: '1 friend and 1 friend request.' },
+    { icon: <MessageSquare className="w-4 h-4" />, title: 'Messages', text: `10 a day, text only, up to ${UNACTIVATED_MAX_CHARS} characters, not encrypted.` },
+    { icon: <ImageOff className="w-4 h-4" />, title: 'No media', text: 'No photos, files, voice, video, places, reactions or calls.' },
+    { icon: <MonitorSmartphone className="w-4 h-4" />, title: 'Devices', text: '1 website session and 1 app session at a time.' },
+    { icon: <Clock className="w-4 h-4" />, title: 'Time limit', text: `Deleted after ${ACTIVATION_DAYS} days if not activated.` },
+  ];
   return (
     <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/30 p-4">
-      <div className="w-full max-w-sm rounded-3xl bg-th-card text-th-ink border border-th-border shadow-2xl p-6 space-y-4">
+      <div className="w-full max-w-sm max-h-[92vh] overflow-y-auto rounded-3xl bg-th-card text-th-ink border border-th-border shadow-2xl p-6 space-y-5">
         <div className="flex items-center gap-3">
           <div className="p-3 rounded-2xl bg-th-secondary"><ShieldAlert className="w-6 h-6 text-th-primary" /></div>
-          <div>
-            <h3 className="font-bold">Activate your account</h3>
-            <p className="text-sm text-th-ink-soft">{days} day{days === 1 ? '' : 's'} left</p>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-bold text-lg leading-tight">Activate your account</h3>
+            <p className="text-sm text-th-ink-soft">Unlock everything in Sweet.</p>
           </div>
+          <span className={`shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full border ${urgent ? 'border-red-500 text-red-600' : 'border-th-border text-th-ink-soft'}`}>
+            {days} day{days === 1 ? '' : 's'} left
+          </span>
         </div>
-        <p className="text-sm text-th-ink-soft">
-          Until it’s activated, your account can have 1 friend and send 10 messages a day, and it’s deleted after 7 days. It takes about a minute.
-        </p>
-        <button
-          onClick={() => setView('flow')}
-          className="w-full py-3 px-4 font-medium rounded-xl bg-gradient-to-r from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine"
-        >
-          Activate now
-        </button>
-        <button onClick={() => setView('hidden')} className="w-full text-sm text-th-ink-soft">Later</button>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-th-ink-faint">Until you activate</p>
+          <ul className="rounded-2xl border border-th-border divide-y divide-th-border overflow-hidden">
+            {limits.map((l) => (
+              <li key={l.title} className="flex items-start gap-3 px-3 py-2.5 bg-th-secondary/40">
+                <span className="mt-0.5 text-th-primary shrink-0">{l.icon}</span>
+                <span className="text-sm">
+                  <b className="font-semibold">{l.title}.</b> <span className="text-th-ink-soft">{l.text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-th-ink-faint">After you activate</p>
+          <ul className="space-y-1.5 text-sm text-th-ink-soft">
+            {[
+              'No limits on friends, messages or media.',
+              'Your chats are locked with keys only you hold.',
+              `Up to ${MAX_PHONES} phones and ${MAX_COMPUTERS} computers, linked from your phone.`,
+            ].map((t) => (
+              <li key={t} className="flex items-start gap-2">
+                <Check className="w-4 h-4 mt-0.5 text-green-500 shrink-0" />
+                <span>{t}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="space-y-2">
+          <button
+            onClick={() => setView('flow')}
+            className="w-full py-3 px-4 font-medium rounded-xl bg-gradient-to-r from-th-bubble-mine to-th-bubble-mine-to text-th-on-bubble-mine"
+          >
+            {biometricSupported() ? 'Activate now' : 'How to activate'}
+          </button>
+          {biometricSupported() && <p className="text-xs text-center text-th-ink-faint">Takes about a minute.</p>}
+          <button onClick={() => setView('hidden')} className="w-full text-sm text-th-ink-soft">Later</button>
+        </div>
       </div>
     </div>
   );

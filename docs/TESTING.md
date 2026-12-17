@@ -29,6 +29,12 @@ The 🧪 test panel was removed in 2f.
 3. The done screen offers Shared phone protection.
 4. Log out, then log in: it asks for your fingerprint.
 5. A wrong password says "Wrong username or password". An unknown user gets the **same** message.
+6. (#52, after deploying `sweet-id` 2026-12-16) Sign up on the web (no phone). Log in on a second browser with the password only: it works. Log in on the Android app with the password only: it works and shows the activation popup.
+7. (#52, needs the phone) On the phone start activation, add the fingerprint, then close the app before the words step. Clear the app's data (or use another browser) and log in with the password only: it must NOT say "finish activating on your phone"; it logs in. Activate normally afterwards: it works and the Devices tab shows ONE phone. An activated account must still ask for the fingerprint (item 4).
+8. (Session limit, after pasting the migration + deploying) Unactivated account: log in on browser A, then on browser B (both web): A is signed out (within about an hour, or on its next refresh), B works. Log in on the Android app: it works and B stays signed in (different platform). Two tabs logging in at once: only one survives.
+9. (Session limit) Activate in the app: Supabase table `sweet_unactivated_sessions` has no row for the account; a second computer can then join with Candy Match. An already-activated account is never signed out by logging in on web + app.
+10. (Finish-in-the-app screen) Unactivated account in a browser, tap the popup button ("How to activate"): Android browser shows the 3 steps + Download (disabled with "Not available yet" until an APK is published); iPhone browser shows "isn't ready yet"; computer shows steps + Copy page address. Not now closes it (there is no Log out button on this screen). The "N days left" line is above Download / Copy page address and the Not now button does not touch them. Look at it at full / reduced / minimal performance.
+11. (Sign-up note) The Sign Up tab in a browser shows the note (red on iPhone); inside the Android app it shows nothing.
 
 ### Candy Match (2d)
 1. Log in on a new device (phone 2 or the PC). It shows "Approve from your phone".

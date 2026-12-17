@@ -1,6 +1,6 @@
 # App download (web "Get the Android app" button): progress
 
-Last updated: 2026-12-12 (UI + system code written and unit-tested; release APK build being tested; nothing uploaded, migration pasted and bucket checked).
+Last updated: 2026-12-16 (version 1.0 PUBLISHED and verified from outside; website not deployed, phone test pending).
 
 ## How to read this file
 - **This file is the source of truth** for the download feature. Plan + decisions + status all live here.
@@ -55,13 +55,12 @@ A download button in the **web version** that gives users the Android app (APK).
 - System code is written but never run against the real Supabase: needs the owner to paste the migration, then a real publish + phone install (TESTING P1-P9).
 - Unrelated existing TS error: FriendList.tsx(88) unused `isOnline` (from earlier uncommitted work).
 
-## Where we stopped (2026-12-12)
-Built and committed by the owner: UI, bucket migration (pasted, bucket checked), APK inspector, publish script, docs.
-**Waiting for:** the owner to fix sign-up so login works on mobile web (separate task, not part of this feature).
-**Then, in order:**
-1. Deploy the website with the new button.
-2. Look at the UI in a browser (TESTING A-E) now that login works.
-3. Build a fresh release APK from the fixed code (LATER_UPDATES "Every release"), `--dry-run`, then publish with the owner's service key (typed by the owner only).
-4. Test on a real Android phone (TESTING P3-P9), then mark step 6 done.
-Do NOT publish an APK built before sign-up is fixed.
-The sign-up fix is planned (not built) in [../signup/TASK_WEB_ACTIVATION.md](../signup/TASK_WEB_ACTIVATION.md): a useful "finish in the app" screen on web + a heads-up on the Sign Up tab. It is NOT a login bug: activation is app-only by design.
+## Where we stopped (2026-12-16)
+The sign-up fix is BUILT (docs/signup/README.md status block: finish-in-the-app screen, sign-up note, login fix, session limit), so the "wait for sign-up fix" hold is lifted once the owner has deployed it.
+**Done today:** fresh release APK built from the current code (`npm run app:sync` + `gradlew assembleRelease`, 3m55s): `android/app/build/outputs/apk/release/app-release.apk`, 11.7 MB, version 1.0 / versionCode 1 (nothing was ever published, so no bump). `node scripts/publish-apk.mjs --dry-run`: 936 files, signed, clean, sha256 ed51a62f...3d0f8e. NOT installed, NOT uploaded.
+**Owner, in this order:**
+1. Paste `supabase/migrations/20261216120000_sweet_unactivated_sessions.sql`, then deploy `sweet-id` (see signup/README.md).
+2. Install that exact APK on the phone (`adb install -r android/app/build/outputs/apk/release/app-release.apk`) and test: sign up / log in / activation / the new popup (TESTING.md signup items 6-11) and download tests P3-P9 here.
+3. Publish: LATER_UPDATES.md "Every release" step 5 (the owner types the service key; never in a file or in chat).
+4. Deploy the website (button + finish screen + sign-up note), hard refresh, check Settings shows "Version 1.0 · 11.7 MB" and the finish-in-the-app screen on an Android browser shows an active Download button.
+If the code changes after this build, the APK must be rebuilt (the APK is a snapshot of `src/` at build time).

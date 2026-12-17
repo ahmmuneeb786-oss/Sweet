@@ -131,6 +131,25 @@ async function mintSession(userId: string) {
   return { access_token, refresh_token, expires_in, expires_at, token_type }
 }
 
+/**
+ * Unactivated accounts: one web + one app session. Saves this new session for
+ * its platform and signs the previous one out (replace policy). Never blocks a
+ * login: if the database call fails the user still gets in (the account is
+ * temporary and tightly limited anyway). See docs/signup/LOGIN_SYSTEM.md.
+ */
+async function claimUnactivatedSlot(userId: string, body: Record<string, unknown>, accessToken: string) {
+  const sessionId = L.sessionIdFromJwt(accessToken)
+  if (!sessionId) return
+  try {
+    const { error } = await admin.rpc("sweet_unactivated_claim", {
+      p_user: userId, p_platform: L.sessionPlatform(body.platform), p_session: sessionId,
+    })
+    if (error) console.error("sweet_unactivated_claim failed", error.message)
+  } catch (e) {
+    console.error("sweet_unactivated_claim threw", e) // must never undo a sign-up
+  }
+}
+
 /** The caller's access token ("Authorization: Bearer <token>"), or "". */
 function bearer(req: Request): string {
   return L.bearerToken(req.headers.get("authorization"))
@@ -200,7 +219,9 @@ async function signup(req: Request, body: Record<string, unknown>) {
       admin.from("privacy_settings").insert({ user_id: userId }),
     ])
     if (more.some((r) => r.error)) throw new Error("insert failed")
-    return json({ session: await mintSession(userId) })
+    const session = await mintSession(userId)
+    await claimUnactivatedSlot(userId, body, session.access_token)
+    return json({ session })
   } catch {
     // Undo everything: no half-made accounts.
     await admin.from("profiles").delete().eq("id", userId)
@@ -266,10 +287,10 @@ async function loginFinish(req: Request, body: Record<string, unknown>) {
     lockedUntil: acct?.login_locked_until ? new Date(acct.login_locked_until) : null,
     now: new Date(),
     passwordOk,
-    // An ACTIVATED account never falls back to password-only, even with no
-    // phone left (e.g. its only phone was removed): it then needs another
-    // device or the Candy Key.
-    hasActivePhone: hasPhone || (!!acct?.activated_at && acct?.mode !== "candy_key"),
+    // See phoneRequiredForLogin (logic.ts): an UNACTIVATED account is always
+    // password-only (even with a leftover phone row, #52); an ACTIVATED one
+    // never falls back to password-only unless it is in Candy Key mode.
+    hasActivePhone: L.phoneRequiredForLogin({ activated: !!acct?.activated_at, mode: acct?.mode, hasPhone }),
     signatureOk: !!signedBy,
   })
 
@@ -307,6 +328,7 @@ async function loginFinish(req: Request, body: Record<string, unknown>) {
 
   await admin.from("sweet_accounts").update({ login_failures: 0, login_locked_until: null }).eq("user_id", acct!.user_id)
   const session = await mintSession(acct!.user_id)
+  if (!acct!.activated_at) await claimUnactivatedSlot(acct!.user_id, body, session.access_token)
   if (signedBy) {
     await admin.from("sweet_devices").update({ status: "active", session_id: L.sessionIdFromJwt(session.access_token) }).eq("id", signedBy)
   }
@@ -604,6 +626,15 @@ async function registerPhone(userId: string, body: Record<string, unknown>) {
     return row ? json({ deviceId: row.id }) : fail("bad_input")
   }
 
+  // An account that is not activated yet has no keys, so its phone rows protect
+  // nothing (login is password-only, #52). Clear leftovers of an abandoned
+  // activation first, so they can't use up the 2 phone slots.
+  const { data: acct } = await admin.from("sweet_accounts").select("activated_at").eq("user_id", userId).maybeSingle()
+  if (acct && !acct.activated_at) {
+    const { error: clearErr } = await admin.from("sweet_devices").delete().eq("user_id", userId).eq("kind", "phone")
+    if (clearErr) return fail("register_failed", 500)
+  }
+
   const { count } = await admin.from("sweet_devices").select("id", { count: "exact", head: true })
     .eq("user_id", userId).eq("kind", "phone")
   if ((count ?? 0) >= L.MAX_PHONES) return fail("slots_full")
@@ -682,6 +713,8 @@ async function activate(userId: string, body: Record<string, unknown>) {
     activated_at: new Date().toISOString(),
   }).eq("user_id", userId).is("activated_at", null) // never overwrite an activated account's keys
   if (error) return fail("activate_failed", 500)
+  // The unactivated session limit (1 web + 1 app) ends here; the normal device rules take over.
+  await admin.from("sweet_unactivated_sessions").delete().eq("user_id", userId)
   return json({ activated: true })
 }
 

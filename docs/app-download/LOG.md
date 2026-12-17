@@ -57,3 +57,17 @@ Source of truth for status is [PROGRESS.md](PROGRESS.md); how to publish new ver
   - Public key **cannot upload** a json (403 row-level security), **cannot upload** an apk (403), **cannot delete** (nothing to delete / refused), **cannot list** (empty list).
   - FOUND: Supabase sends HTTP status **400** with `statusCode 404` in the body for a missing file. The website loader already treats both 400 and 404 as "not published", so the card shows "Not available yet" correctly.
   - NOT verified: that the server refuses a wrong file type or >100 MB (needs the service key to try); the bucket's `allowed_mime_types` can be checked in Dashboard > Storage > app-downloads > settings.
+
+### 2026-12-16: first real release build
+- MOVE: sign-up fix is built, so the hold is lifted. Ran `npm run app:sync` and `gradlew assembleRelease` (signed by Gradle with the owner's key; I never read it). Output 12,258,320 bytes, version 1.0 / versionCode 1.
+- MOVE: `node scripts/publish-apk.mjs --dry-run`: 936 files, signed: yes, 1 public key, clean. Would publish `sweet-1.0.apk` (sha256 ed51a62f50d441b034858bf1548afc33de72c2a25c04762ab57c1773613d0f8e) + `latest.json`.
+- NOT DONE: not installed on a phone, not uploaded (needs the owner's service key), website not deployed.
+- The shared download button/copy-address pieces moved to `src/components/appDownload/AndroidDownload.tsx` (used by the Settings card and the finish-in-the-app screen).
+
+### 2026-12-16: first publish attempt failed (401)
+- The owner ran the publish with the old `service_role` key: "Legacy API keys are disabled" (disabled 2026-11-10). Nothing was uploaded.
+- FIX: use the new SECRET key (`sb_secret_...`). `publish-apk.mjs` now sends `sb_secret_` keys in the `apikey` header only (they are not JWTs); legacy JWT keys still go as Bearer too. Docs (LATER_UPDATES one-time setup, script header) now say "secret key". Not yet run with the new key.
+
+### 2026-12-16: PUBLISHED (version 1.0, versionCode 1)
+- The owner published with the new `sb_secret_` key. Checked from outside with public values only: `latest.json` answers 200 and lists `sweet-1.0.apk` (12,258,320 bytes); the APK is served as `application/vnd.android.package-archive`; the downloaded file's SHA-256 is `ed51a62f50d441b034858bf1548afc33de72c2a25c04762ab57c1773613d0f8e`, the same as `latest.json` and the dry run.
+- NOT done: website not deployed yet (the button is not visible to users until it is); the APK is not tested on a phone (owner tests tomorrow).

@@ -301,6 +301,34 @@ export function decideLogin(x: {
   return 'ok';
 }
 
+/**
+ * Does this login need the phone's fingerprint (`hasActivePhone` for decideLogin)?
+ *  - NOT activated -> never. The account has no keys and no encrypted data yet,
+ *    so a fingerprint would protect nothing, and demanding it is a dead end:
+ *    activation registers the phone BEFORE the Candy Key step, so an abandoned
+ *    activation leaves a phone row, and nobody could ever approve a new device
+ *    (no keys exist to hand over). OPEN_PROBLEMS #52, fixed 2026-12-16.
+ *  - activated, a phone is registered -> yes.
+ *  - activated in Candy Key mode with no phone -> no (password + Candy Key instead).
+ *  - activated in any other mode with no phone left -> still yes: never falls
+ *    back to password-only (it then needs another device or the Candy Key).
+ */
+export function phoneRequiredForLogin(x: { activated: boolean; mode: string | null | undefined; hasPhone: boolean }): boolean {
+  if (!x.activated) return false;
+  return x.hasPhone || x.mode !== 'candy_key';
+}
+
+/**
+ * Unactivated accounts get ONE web session and ONE app session (owner's rule,
+ * 2026-12-15). The client says which one it is; a missing or unknown value
+ * counts as 'web' (the stricter, more common case). A modified client could
+ * lie: accepted for temporary, tightly limited accounts.
+ */
+export type SessionPlatform = 'web' | 'app';
+export function sessionPlatform(raw: unknown): SessionPlatform {
+  return raw === 'app' ? 'app' : 'web';
+}
+
 /** What a phone's fingerprint signs to remove a device: this challenge, this device. */
 export async function removalMessage(challenge: Uint8Array, deviceId: string): Promise<Uint8Array> {
   return sha256(lp(utf8('sweet/remove-device/v1'), challenge, utf8(deviceId)));

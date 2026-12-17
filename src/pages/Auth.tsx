@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Heart, Lock, User, Eye, EyeOff, AlertCircle, CheckCircle } from 'lucide-react';
+import { Heart, Lock, User, Eye, EyeOff, AlertCircle, CheckCircle, Info } from 'lucide-react';
+import { canOfferDownload, isIosBrowser } from '../lib/appRelease';
+import { ACTIVATION_DAYS } from '../../supabase/functions/sweet-id/logic';
 import { FloatingHearts } from '../components/FloatingHearts';
 import { useAppIsSweet } from '../theme/sweetHearts';
 import { supabase } from '../lib/supabase';
@@ -51,6 +53,7 @@ export function Auth({ theme = 'light' }: { theme?: 'light' | 'dark' | 'sweet' }
   const [candyWords, setCandyWords] = useState<string[] | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const iphone = isIosBrowser(); // the sign-up note is stronger there (no iPhone app yet)
 
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -181,7 +184,7 @@ export function Auth({ theme = 'light' }: { theme?: 'light' | 'dark' | 'sweet' }
       if (r.pending) {
         setPendingLogin(await startPendingLogin({ username: u, ...r.pending }));
       } else if (r.reason === 'no_devices') {
-        showInfo('No phone on this account can approve new devices. Recovery with your Candy Key arrives in the next update.');
+        showInfo('No phone on this account can approve new devices. Tap “Lost your phone or forgot your password?” and recover with your Candy Key.');
       } else {
         showInfo('This account isn’t fully activated yet. Finish activating it on your phone first.');
       }
@@ -493,6 +496,21 @@ export function Auth({ theme = 'light' }: { theme?: 'light' | 'dark' | 'sweet' }
 
             {mode === 'login' && candyNeed && (
               <CandyKeyInput value={candyText} onChange={setCandyText} onWords={setCandyWords} />
+            )}
+
+            {/* Web only (never inside an installed app): activation happens in the Android app. */}
+            {mode === 'signup' && canOfferDownload() && (
+              <div className={`rounded-xl border p-3 text-sm ${iphone ? 'border-red-500/60 bg-red-500/5' : 'border-th-border bg-th-secondary/40'}`}>
+                <p className="font-semibold flex items-center gap-2">
+                  <Info className={`w-4 h-4 shrink-0 ${iphone ? 'text-red-500' : 'text-th-primary'}`} />
+                  {iphone ? 'Sweet for iPhone isn’t available yet' : 'Activate in the Sweet app'}
+                </p>
+                <p className="mt-1 text-th-ink-soft">
+                  {iphone
+                    ? `You can create an account, but it can’t be activated until the iPhone app arrives. Accounts that aren’t activated are deleted after ${ACTIVATION_DAYS} days.`
+                    : `Sweet finishes setting up in the Sweet app. After you sign up, activate within ${ACTIVATION_DAYS} days or the account is deleted.`}
+                </p>
+              </div>
             )}
 
             {mode === 'login' && (

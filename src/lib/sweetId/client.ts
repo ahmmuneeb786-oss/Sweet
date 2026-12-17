@@ -2,12 +2,17 @@
 // function (supabase/functions/sweet-id). The password never leaves the
 // phone: Argon2id turns it into a login key (sent) and a lock key (kept).
 import { supabase } from '../supabase';
+import { isNativeApp } from '../platform';
 import { decodeArgon2Params, deriveKey, encodeArgon2Params, fromBase64Url, initCrypto, newArgon2Params, toBase64Url, wipe, type Argon2Profile } from '../crypto';
 import type { Argon2Params } from '../crypto';
 import { stretchSecretAsync } from '../crypto/argon2';
 import { normalizeUsername } from '../../../supabase/functions/sweet-id/logic';
 
 export { normalizeUsername };
+
+/** 'app' = the native phone app, 'web' = any browser (also the desktop app).
+ * Sent at sign-up/login so an unactivated account gets 1 web + 1 app session. */
+export const sessionPlatformHere = (): 'web' | 'app' => (isNativeApp() ? 'app' : 'web');
 
 export interface SweetSession {
   access_token: string;
@@ -77,6 +82,7 @@ export async function signUp(o: { username: string; displayName: string; passwor
       displayName: o.displayName,
       loginKey: toBase64Url(loginKey),
       passwordParams: toBase64Url(encodeArgon2Params(params)),
+      platform: sessionPlatformHere(),
     });
     return { session: r.session, lockKey };
   } finally {
@@ -129,6 +135,7 @@ export async function logIn(o: {
       signature,
       deviceKind: o.deviceKind,
       candyKey,
+      platform: sessionPlatformHere(),
     });
     if (r.status === 'needs_candy_key' && typeof r.candyParams === 'string') {
       wipe(lockKey);

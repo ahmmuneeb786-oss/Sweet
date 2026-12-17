@@ -5,7 +5,8 @@
 //
 // Needs (set in YOUR shell; never saved in a file, never shown by this script):
 //   SUPABASE_URL                e.g. https://abcd.supabase.co
-//   SUPABASE_SERVICE_ROLE_KEY   Dashboard > Project Settings > API > service_role
+//   SUPABASE_SERVICE_ROLE_KEY   Dashboard > Project Settings > API Keys > the SECRET key (sb_secret_...).
+//                               This project's legacy keys (anon, service_role) are disabled.
 // Full guide: docs/app-download/LATER_UPDATES.md
 import { createHash } from 'node:crypto';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -79,7 +80,9 @@ const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base)) fail('SUPABASE_URL is not set (or is not https://<project>.supabase.co).');
 if (!key) fail('SUPABASE_SERVICE_ROLE_KEY is not set in this shell.');
-const auth = { Authorization: `Bearer ${key}`, apikey: key };
+// New-style secret keys (sb_secret_...) are NOT JWTs: they go in the apikey header only.
+// The old service_role key (a JWT, eyJ...) is disabled on this project but still works elsewhere.
+const auth = key.startsWith('sb_secret_') ? { apikey: key } : { Authorization: `Bearer ${key}`, apikey: key };
 const publicUrl = (name) => `${base}/storage/v1/object/public/${BUCKET}/${name}`;
 
 step('Comparing with the version already published');
